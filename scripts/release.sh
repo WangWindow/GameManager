@@ -32,7 +32,7 @@ esac
 }
 
 version=$(awk '
-    $0 == "[workspace.package]" { inside = 1; next }
+    $0 == "[package]" { inside = 1; next }
     inside && /^\[/ { exit }
     inside && $1 == "version" {
         gsub(/"/, "", $3)
@@ -41,7 +41,7 @@ version=$(awk '
     }
 ' Cargo.toml)
 [ -n "$version" ] || {
-    printf '%s\n' 'Cargo.toml workspace.package version is missing' >&2
+    printf '%s\n' 'Cargo.toml package version is missing' >&2
     exit 1
 }
 

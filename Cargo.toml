@@ -1,12 +1,12 @@
 [workspace]
 members = [
-    "crates/core",
-    "crates/log",
-    "crates/config",
-    "crates/sandbox",
-    "crates/plugin",
     "crates/api",
     "crates/app",
+    "crates/config",
+    "crates/core",
+    "crates/log",
+    "crates/plugin",
+    "crates/sandbox",
     "crates/ui",
     "crates/ui-components",
     "crates/ui-kit",
@@ -22,6 +22,17 @@ license = "MIT"
 
 [workspace.dependencies]
 # Internal crates
+gamemanager-api = { path = "crates/api" }
+gamemanager-app = { path = "crates/app" }
+gamemanager-config = { path = "crates/config" }
+gamemanager-core = { path = "crates/core" }
+gamemanager-log = { path = "crates/log" }
+gamemanager-plugin = { path = "crates/plugin" }
+gamemanager-sandbox = { path = "crates/sandbox" }
+gamemanager-ui = { path = "crates/ui" }
+gamemanager-ui-components = { path = "crates/ui-components" }
+gamemanager-ui-kit = { path = "crates/ui-kit" }
+gamemanager-ui-theme = { path = "crates/ui-theme" }
 
 # External crates
 clap = { version = "4.6", features = ["derive"] }
@@ -37,6 +48,24 @@ tempfile = "3"
 time = "0.3"
 toml = "1"
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+
+[package]
+name = "gamemanager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+tempfile = { workspace = true }
+toml = { workspace = true }
+
+[dependencies]
+clap = { workspace = true }
+gamemanager-api = { workspace = true }
+gamemanager-log = { workspace = true }
+gamemanager-app = { workspace = true }
+gamemanager-ui = { workspace = true }
 
 [profile.dev]
 incremental = true
