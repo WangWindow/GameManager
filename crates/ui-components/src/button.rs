@@ -222,7 +222,7 @@ impl gpui::RenderOnce for AppButton {
         button = button
             .rounded(
                 self.rounded
-                    .unwrap_or_else(|| ButtonRounded::Size(px(theme.radius.control))),
+                    .unwrap_or_else(|| ButtonRounded::Size(theme.button_radius)),
             )
             .disabled(self.disabled)
             .selected(self.selected);

@@ -28,6 +28,7 @@ pub struct UiTheme {
     pub space: Spacing,
     pub text: TypeScale,
     pub control_height: Pixels,
+    pub button_radius: Pixels,
     pub card_padding: Pixels,
     pub row_padding_y: Pixels,
     pub switch: SwitchMetrics,
@@ -49,6 +50,7 @@ impl UiTheme {
             space: tokens.space,
             text: tokens.text,
             control_height: px(tokens.control_height),
+            button_radius: px(tokens.button_radius),
             card_padding: px(tokens.card_padding),
             row_padding_y: px(tokens.row_padding_y),
             switch: tokens.switch,
@@ -374,6 +376,8 @@ mod tests {
         assert_eq!(shadcn.color, github.color);
         assert_ne!(fluent.switch, shadcn.switch);
         assert_ne!(shadcn.switch, github.switch);
+        assert_ne!(fluent.button_radius, shadcn.button_radius);
+        assert_ne!(fluent.button_radius, github.button_radius);
         assert_ne!(fluent.card_padding, shadcn.card_padding);
         assert_ne!(fluent.row_padding_y, shadcn.row_padding_y);
         assert_ne!(fluent.group_header, github.group_header);

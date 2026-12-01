@@ -87,6 +87,9 @@ pub struct DesignTokens {
     pub space: Spacing,
     pub text: TypeScale,
     pub control_height: f32,
+    /// Corner radius of a filled or outlined button. Fluent uses a tighter
+    /// radius than its fields so the action reads as a distinct control.
+    pub button_radius: f32,
     /// Inner padding of a card that does not override it.
     pub card_padding: f32,
     /// Vertical padding of a settings row.
@@ -118,6 +121,7 @@ impl DesignTokens {
                     display: 26.0,
                 },
                 control_height: 32.0,
+                button_radius: 4.0,
                 card_padding: 20.0,
                 row_padding_y: 12.0,
                 switch: SwitchMetrics {
@@ -147,6 +151,7 @@ impl DesignTokens {
                     display: 28.0,
                 },
                 control_height: 36.0,
+                button_radius: 8.0,
                 card_padding: 24.0,
                 row_padding_y: 16.0,
                 switch: SwitchMetrics {
@@ -176,6 +181,7 @@ impl DesignTokens {
                     display: 24.0,
                 },
                 control_height: 32.0,
+                button_radius: 6.0,
                 card_padding: 16.0,
                 row_padding_y: 10.0,
                 switch: SwitchMetrics {
@@ -216,6 +222,8 @@ mod tests {
 
         assert_ne!(fluent.switch, shadcn.switch);
         assert_ne!(shadcn.switch, github.switch);
+        assert_ne!(fluent.button_radius, shadcn.button_radius);
+        assert_ne!(fluent.button_radius, github.button_radius);
         assert_ne!(fluent.card_padding, shadcn.card_padding);
         assert_ne!(fluent.card_padding, github.card_padding);
         assert_ne!(fluent.row_padding_y, shadcn.row_padding_y);
