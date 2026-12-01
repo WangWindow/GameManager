@@ -11,7 +11,7 @@ use gamemanager_ui_kit::backend::component::{
     Disableable as _, Icon, Selectable as _, Sizable as _,
 };
 use gamemanager_ui_kit::backend::{
-    ClickEvent, ElementId, IntoElement, Pixels, SharedString, Styled as _, Window, px,
+    ClickEvent, ElementId, IntoElement, Pixels, SharedString, Styled as _, Window,
 };
 
 use crate::style::Style;
@@ -222,7 +222,7 @@ impl gpui::RenderOnce for AppButton {
         button = button
             .rounded(
                 self.rounded
-                    .unwrap_or_else(|| ButtonRounded::Size(theme.button_radius)),
+                    .unwrap_or(ButtonRounded::Size(theme.button_radius)),
             )
             .disabled(self.disabled)
             .selected(self.selected);
