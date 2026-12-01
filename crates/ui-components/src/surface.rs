@@ -8,6 +8,7 @@ use gamemanager_ui_kit::backend::{
     Window, px,
 };
 
+use crate::style::{GroupHeader, Style};
 use crate::theme::{ColorExt, UiTheme, active};
 
 /// Semantic tone for badges, callouts, and status copy.
@@ -50,7 +51,7 @@ impl Tone {
 /// A bordered surface that groups related controls.
 #[derive(Default, IntoElement)]
 pub struct Card {
-    padding: Pixels,
+    padding: Option<Pixels>,
     selected: bool,
     background: Option<Hsla>,
     border: Option<Hsla>,
@@ -63,7 +64,7 @@ impl Card {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            padding: px(20.0),
+            padding: None,
             selected: false,
             background: None,
             border: None,
@@ -75,7 +76,7 @@ impl Card {
 
     #[must_use]
     pub fn padding(mut self, padding: impl Into<Pixels>) -> Self {
-        self.padding = padding.into();
+        self.padding = Some(padding.into());
         self
     }
 
@@ -126,17 +127,14 @@ impl RenderOnce for Card {
         let mut card = gpui::div()
             .v_flex()
             .w_full()
-            .p(self.padding)
+            .p(self.padding.unwrap_or(theme.card_padding))
             .gap(px(theme.space.md))
             .rounded(self.rounded.unwrap_or_else(|| px(theme.radius.card)))
             .border_1()
-            .border_color(self.border.unwrap_or_else(|| {
-                if self.selected {
-                    theme.color.accent.hsla()
-                } else {
-                    theme.color.border.hsla()
-                }
-            }))
+            .border_color(
+                self.border
+                    .unwrap_or_else(|| surface_border(theme, self.selected)),
+            )
             .bg(self
                 .background
                 .unwrap_or_else(|| theme.color.surface.hsla()));
@@ -144,6 +142,20 @@ impl RenderOnce for Card {
             card = card.shadow_sm();
         }
         card.children(self.children)
+    }
+}
+
+/// The default outline for a card-like surface.
+///
+/// Fluent keeps the edge quieter than the content; shadcn and GitHub use the
+/// regular border because their cards are either elevated or markedly compact.
+fn surface_border(theme: &UiTheme, selected: bool) -> Hsla {
+    if selected {
+        return theme.color.accent.hsla();
+    }
+    match theme.style {
+        Style::Fluent => theme.color.border_subtle.hsla(),
+        Style::ShadcnBase | Style::GitHub => theme.color.border.hsla(),
     }
 }
 
@@ -212,6 +224,7 @@ pub fn settings_group(
     title: impl Into<gpui::SharedString>,
     rows: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
+    let title = title.into();
     let rows: Vec<_> = rows.into_iter().collect();
     let mut body = gpui::div().v_flex().w_full();
     for (index, row) in rows.into_iter().enumerate() {
@@ -220,27 +233,49 @@ pub fn settings_group(
         }
         body = body.child(row);
     }
-    gpui::div()
+
+    let mut group = gpui::div()
         .v_flex()
         .w_full()
-        .gap(px(theme.space.xs))
-        .child(
-            gpui::div()
-                .text_size(px(theme.text.label))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.color.text_secondary.hsla())
-                .child(title.into()),
-        )
-        .child(
-            gpui::div()
-                .w_full()
-                .rounded(px(theme.radius.card))
-                .border_1()
-                .border_color(theme.color.border.hsla())
-                .bg(theme.color.surface.hsla())
-                .child(body),
-        )
-        .into_any_element()
+        .rounded(px(theme.radius.card))
+        .border_1()
+        .border_color(surface_border(theme, false))
+        .bg(theme.color.surface.hsla())
+        .overflow_hidden();
+    if theme.card_shadow {
+        group = group.shadow_sm();
+    }
+
+    match theme.group_header {
+        GroupHeader::Above => gpui::div()
+            .v_flex()
+            .w_full()
+            .gap(px(theme.space.xs))
+            .child(group_title(theme, title))
+            .child(group.child(body))
+            .into_any_element(),
+        GroupHeader::Inset => group
+            .child(
+                gpui::div()
+                    .w_full()
+                    .px(px(theme.space.md))
+                    .py(px(theme.space.xs))
+                    .bg(theme.color.surface_alt.hsla())
+                    .border_b_1()
+                    .border_color(theme.color.border_subtle.hsla())
+                    .child(group_title(theme, title)),
+            )
+            .child(body)
+            .into_any_element(),
+    }
+}
+
+fn group_title(theme: &UiTheme, title: gpui::SharedString) -> gpui::Div {
+    gpui::div()
+        .text_size(px(theme.text.label))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.color.text_secondary.hsla())
+        .child(title)
 }
 
 /// One row of a settings group. The control sits on the trailing edge.
@@ -266,7 +301,7 @@ pub fn setting_row(
         .items_center()
         .gap(px(theme.space.lg))
         .px(px(theme.space.md))
-        .py(px(theme.space.sm))
+        .py(theme.row_padding_y)
         .child(text)
         .child(gpui::div().flex_shrink_0().child(control))
         .into_any_element()

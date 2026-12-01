@@ -60,6 +60,26 @@ pub struct TypeScale {
     pub display: f32,
 }
 
+/// Track and thumb geometry for a switch. The thumb travels between the
+/// inset edges, so a wider or taller style changes the whole control's
+/// silhouette without touching its color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SwitchMetrics {
+    pub width: f32,
+    pub height: f32,
+    pub thumb: f32,
+    pub inset: f32,
+}
+
+/// Where a settings group draws its title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupHeader {
+    /// A title above the bordered group.
+    Above,
+    /// A filled strip inside the top of the group.
+    Inset,
+}
+
 /// Numeric tokens selected by the active control style.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DesignTokens {
@@ -67,6 +87,12 @@ pub struct DesignTokens {
     pub space: Spacing,
     pub text: TypeScale,
     pub control_height: f32,
+    /// Inner padding of a card that does not override it.
+    pub card_padding: f32,
+    /// Vertical padding of a settings row.
+    pub row_padding_y: f32,
+    pub switch: SwitchMetrics,
+    pub group_header: GroupHeader,
     pub card_shadow: bool,
 }
 
@@ -92,6 +118,15 @@ impl DesignTokens {
                     display: 26.0,
                 },
                 control_height: 32.0,
+                card_padding: 20.0,
+                row_padding_y: 12.0,
+                switch: SwitchMetrics {
+                    width: 32.0,
+                    height: 18.0,
+                    thumb: 14.0,
+                    inset: 2.0,
+                },
+                group_header: GroupHeader::Above,
                 card_shadow: false,
             },
             Style::ShadcnBase => Self {
@@ -112,6 +147,15 @@ impl DesignTokens {
                     display: 28.0,
                 },
                 control_height: 36.0,
+                card_padding: 24.0,
+                row_padding_y: 16.0,
+                switch: SwitchMetrics {
+                    width: 36.0,
+                    height: 20.0,
+                    thumb: 16.0,
+                    inset: 2.0,
+                },
+                group_header: GroupHeader::Above,
                 card_shadow: true,
             },
             Style::GitHub => Self {
@@ -132,6 +176,15 @@ impl DesignTokens {
                     display: 24.0,
                 },
                 control_height: 32.0,
+                card_padding: 16.0,
+                row_padding_y: 10.0,
+                switch: SwitchMetrics {
+                    width: 28.0,
+                    height: 16.0,
+                    thumb: 12.0,
+                    inset: 2.0,
+                },
+                group_header: GroupHeader::Inset,
                 card_shadow: false,
             },
         }
@@ -153,5 +206,22 @@ mod tests {
         assert_ne!(fluent.card_shadow, shadcn.card_shadow);
         assert!(shadcn.text.subtitle > fluent.text.subtitle);
         assert_ne!(github.radius.card, fluent.radius.card);
+    }
+
+    #[test]
+    fn presets_change_control_treatment_and_density() {
+        let fluent = DesignTokens::for_style(Style::Fluent);
+        let shadcn = DesignTokens::for_style(Style::ShadcnBase);
+        let github = DesignTokens::for_style(Style::GitHub);
+
+        assert_ne!(fluent.switch, shadcn.switch);
+        assert_ne!(shadcn.switch, github.switch);
+        assert_ne!(fluent.card_padding, shadcn.card_padding);
+        assert_ne!(fluent.card_padding, github.card_padding);
+        assert_ne!(fluent.row_padding_y, shadcn.row_padding_y);
+        assert_ne!(fluent.row_padding_y, github.row_padding_y);
+        assert_eq!(fluent.group_header, GroupHeader::Above);
+        assert_eq!(shadcn.group_header, GroupHeader::Above);
+        assert_eq!(github.group_header, GroupHeader::Inset);
     }
 }

@@ -6,7 +6,7 @@ use gamemanager_ui_kit::backend::{App, Global, Hsla, Pixels, px};
 
 use gamemanager_ui_theme::{Color, Palette, Theme};
 
-use crate::style::{DesignTokens, Radius, Spacing, Style, TypeScale};
+use crate::style::{DesignTokens, GroupHeader, Radius, Spacing, Style, SwitchMetrics, TypeScale};
 
 /// Convert a project sRGB token into GPUI's HSLA color.
 pub trait ColorExt {
@@ -28,6 +28,10 @@ pub struct UiTheme {
     pub space: Spacing,
     pub text: TypeScale,
     pub control_height: Pixels,
+    pub card_padding: Pixels,
+    pub row_padding_y: Pixels,
+    pub switch: SwitchMetrics,
+    pub group_header: GroupHeader,
     pub card_shadow: bool,
 }
 
@@ -45,9 +49,48 @@ impl UiTheme {
             space: tokens.space,
             text: tokens.text,
             control_height: px(tokens.control_height),
+            card_padding: px(tokens.card_padding),
+            row_padding_y: px(tokens.row_padding_y),
+            switch: tokens.switch,
+            group_header: tokens.group_header,
             card_shadow: tokens.card_shadow,
         }
     }
+
+    /// The switch colors for the active style and palette.
+    ///
+    /// The thumb changes with the state, like a shadcn switch: a light thumb
+    /// on the dark unchecked track and a dark thumb on the light checked track
+    /// in a dark palette, reversed in a light one. A single thumb token cannot
+    /// keep both pairs legible, so the renderer uses these resolved pairs.
+    #[must_use]
+    pub fn switch_colors(&self) -> SwitchColors {
+        let palette = self.color;
+        let (track_on, thumb_on) = match self.style {
+            Style::GitHub => (palette.success, palette.on_success),
+            Style::Fluent | Style::ShadcnBase => (palette.accent, palette.on_accent),
+        };
+        let track_off = match self.style {
+            Style::Fluent => palette.border_strong,
+            Style::ShadcnBase => palette.field_border,
+            Style::GitHub => palette.surface_pressed,
+        };
+        SwitchColors {
+            track_off,
+            track_on,
+            thumb_off: palette.text,
+            thumb_on,
+        }
+    }
+}
+
+/// The four painted colors of a switch, independent of palette mutations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SwitchColors {
+    pub track_off: Color,
+    pub track_on: Color,
+    pub thumb_off: Color,
+    pub thumb_on: Color,
 }
 
 /// Returns the active resolved theme. Call [`install`] before opening a window.
@@ -94,7 +137,11 @@ fn project_onto_kit(kit: &mut KitTheme, theme: UiTheme) {
     colors.muted_foreground = c(palette.text_tertiary);
     colors.selection = c(palette.selection);
     colors.overlay = c(palette.overlay);
-    colors.window_border = c(palette.border_strong);
+    // The client frame already sits inside the compositor's rounded window
+    // shadow; a strong 1px line here reads as an unwanted white outline around
+    // the whole app, especially once GNOME clips the corners. Keep the frame
+    // defined but quieter than `border_strong`.
+    colors.window_border = c(palette.border_subtle);
     colors.drag_border = c(palette.accent);
     colors.drop_target = c(palette.accent_soft);
 
@@ -248,14 +295,39 @@ fn project_onto_kit(kit: &mut KitTheme, theme: UiTheme) {
 
     kit.radius = px(theme.radius.control);
     kit.radius_lg = px(theme.radius.card);
+    // GNOME's rounded-window-corners extension owns the outer corner clip, so
+    // the client surface stays square and avoids a second, competing radius.
     kit.window_radius = px(0.0);
-    kit.shadow = theme.style != Style::Fluent;
+    // Fluent and GitHub are flat control languages; shadcn is the elevated one.
+    kit.shadow = theme.style == Style::ShadcnBase;
     kit.focus_ring = true;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn linear(channel: u8) -> f32 {
+        let channel = f32::from(channel) / 255.0;
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    /// WCAG 2.x relative luminance in sRGB.
+    fn luminance(color: Color) -> f32 {
+        let (red, green, blue, _) = color.channels();
+        0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+
+    fn contrast(foreground: Color, background: Color) -> f32 {
+        let a = luminance(foreground);
+        let b = luminance(background);
+        let (lighter, darker) = if a >= b { (a, b) } else { (b, a) };
+        (lighter + 0.05) / (darker + 0.05)
+    }
 
     #[test]
     fn color_conversion_preserves_srgb_components() {
@@ -287,5 +359,75 @@ mod tests {
         assert_eq!(native.colors.button_primary, theme.color.success.hsla());
         assert_eq!(native.colors.primary, theme.color.accent.hsla());
         assert_eq!(native.colors.background, theme.color.canvas.hsla());
+    }
+
+    #[test]
+    fn styles_change_switch_treatment_without_changing_the_palette() {
+        let fluent = UiTheme::new(Style::Fluent, Theme::NeutralDark);
+        let shadcn = UiTheme::new(Style::ShadcnBase, Theme::NeutralDark);
+        let github = UiTheme::new(Style::GitHub, Theme::NeutralDark);
+
+        assert_eq!(fluent.color, shadcn.color);
+        assert_eq!(shadcn.color, github.color);
+        assert_ne!(fluent.switch, shadcn.switch);
+        assert_ne!(shadcn.switch, github.switch);
+        assert_ne!(fluent.card_padding, shadcn.card_padding);
+        assert_ne!(fluent.row_padding_y, shadcn.row_padding_y);
+        assert_ne!(fluent.group_header, github.group_header);
+
+        assert_eq!(shadcn.switch_colors().track_on, shadcn.color.accent);
+        assert_eq!(github.switch_colors().track_on, github.color.success);
+    }
+
+    #[test]
+    fn switch_pairs_meet_non_text_contrast_in_every_palette_and_style() {
+        for theme in Theme::ALL {
+            for style in [Style::Fluent, Style::ShadcnBase, Style::GitHub] {
+                let ui = UiTheme::new(style, theme);
+                let colors = ui.switch_colors();
+                for (state, thumb, track) in [
+                    ("off", colors.thumb_off, colors.track_off),
+                    ("on", colors.thumb_on, colors.track_on),
+                ] {
+                    let ratio = contrast(thumb, track);
+                    assert!(
+                        ratio >= 3.0,
+                        "{} {style:?} switch {state} thumb/track contrast was {ratio:.2}:1",
+                        theme.label()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flat_and_elevated_styles_project_to_the_native_shadow_switch() {
+        for style in [Style::Fluent, Style::ShadcnBase, Style::GitHub] {
+            let mut native = KitTheme::default();
+            project_onto_kit(&mut native, UiTheme::new(style, Theme::NeutralDark));
+            assert_eq!(native.shadow, style == Style::ShadcnBase);
+        }
+    }
+
+    #[test]
+    fn window_border_is_quieter_than_the_strong_border_in_every_theme() {
+        for theme in Theme::ALL {
+            let palette = theme.palette();
+            let mut native = KitTheme::default();
+            project_onto_kit(&mut native, UiTheme::new(Style::ShadcnBase, theme));
+            assert_eq!(native.colors.window_border, palette.border_subtle.hsla());
+            let quiet = contrast(palette.border_subtle, palette.canvas);
+            let strong = contrast(palette.border_strong, palette.canvas);
+            assert!(
+                quiet < strong,
+                "{} window border was not quieter: {quiet:.2}:1 vs {strong:.2}:1",
+                theme.label()
+            );
+            assert!(
+                quiet < 1.5,
+                "{} window border still reads as a line: {quiet:.2}:1",
+                theme.label()
+            );
+        }
     }
 }

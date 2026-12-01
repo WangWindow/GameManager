@@ -7,6 +7,9 @@
 use std::rc::Rc;
 
 use gamemanager_ui_kit::backend as gpui;
+use gamemanager_ui_kit::backend::base::{
+    LogicalStyledExt as _, Switch as BaseSwitch, SwitchThumb, SwitchTrack, spring,
+};
 pub use gamemanager_ui_kit::backend::component::button::{
     Toggle as NativeToggle, ToggleGroup as NativeToggleGroup,
 };
@@ -16,11 +19,16 @@ pub use gamemanager_ui_kit::backend::component::radio::{
 };
 pub use gamemanager_ui_kit::backend::component::slider::Slider as NativeSlider;
 pub use gamemanager_ui_kit::backend::component::switch::Switch as NativeSwitch;
-use gamemanager_ui_kit::backend::component::{Disableable as _, Icon, StyledExt as _};
-use gamemanager_ui_kit::backend::{
-    Axis, ElementId, Entity, IntoElement, RenderOnce, SharedString, StyleRefinement, Styled,
-    Window, px,
+use gamemanager_ui_kit::backend::component::{
+    ActiveTheme as _, Disableable as _, Icon, StyledExt as _, ThemeStyled as _,
 };
+use gamemanager_ui_kit::backend::prelude::FluentBuilder as _;
+use gamemanager_ui_kit::backend::{
+    Axis, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window, div, px,
+};
+
+use crate::theme::{ColorExt as _, active};
 
 pub use gamemanager_ui_kit::backend::component::slider::{
     SliderEvent, SliderScale, SliderState, SliderValue,
@@ -291,20 +299,116 @@ impl Styled for Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _: &mut Window, _: &mut gpui::App) -> impl IntoElement {
-        let mut switch = NativeSwitch::new(self.id)
-            .checked(self.checked)
-            .disabled(self.disabled);
-        if let Some(label) = self.label {
-            switch = switch.label(label);
-        }
-        if let Some(label) = self.accessibility_label {
-            switch = switch.accessibility_label(label);
-        }
-        if let Some(handler) = self.on_change {
-            switch = switch.on_change(move |next, window, cx| handler(next, window, cx));
-        }
-        switch.refine_style(&self.style)
+    fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
+        let theme = *active(cx);
+        let colors = theme.switch_colors();
+        let metrics = theme.switch;
+        let id = self.id.clone();
+        let checked = self.checked;
+        let disabled = self.disabled;
+        let label = self.label.clone();
+        let accessibility_label = self.accessibility_label.clone().or_else(|| label.clone());
+        let on_change = self.on_change.clone();
+
+        // Keep one keyed focus handle for Base's focus handling and for the
+        // ring painted on the track.
+        let focus_handle = window
+            .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let is_focused = focus_handle.is_focused(window);
+
+        let track_width = px(metrics.width);
+        let track_height = px(metrics.height);
+        let thumb_size = px(metrics.thumb);
+        let inset = px(metrics.inset);
+        // The transparent border participates in layout, so the visual inset
+        // stays `inset` while the focus ring can still tint the edge.
+        let padding = inset - px(1.0);
+        let radius = track_height;
+        let thumb_x = spring(
+            (id.clone(), "thumb"),
+            if checked {
+                track_width - thumb_size - inset * 2.0
+            } else {
+                px(0.0)
+            },
+            cx.theme().motion_tokens().spring_move,
+            window,
+            cx,
+        );
+
+        div()
+            .refine_style(&self.style)
+            .when(disabled, |this| {
+                this.text_color(theme.color.text_disabled.hsla())
+                    .cursor_not_allowed()
+            })
+            .child(
+                BaseSwitch::new(id.clone())
+                    .checked(checked)
+                    .disabled(disabled)
+                    .track_focus(&focus_handle)
+                    .h_flex()
+                    .items_center()
+                    .gap(px(theme.space.xs))
+                    .when_some(accessibility_label, |this, label| {
+                        this.accessibility_label(label)
+                    })
+                    .when_some(on_change, |this, handler| {
+                        this.on_change(move |next, _event, window, cx| {
+                            handler(&next, window, cx);
+                        })
+                    })
+                    .child(
+                        SwitchTrack::new((id.clone(), "track"))
+                            .checked(checked)
+                            .disabled(disabled)
+                            .w(track_width)
+                            .h(track_height)
+                            .flex_shrink_0()
+                            .rounded(radius)
+                            .flex_row_dir(cx)
+                            .items_center()
+                            .border_1()
+                            .border_color(cx.theme().transparent)
+                            .p(padding)
+                            .bg(if checked {
+                                colors.track_on.hsla()
+                            } else {
+                                colors.track_off.hsla()
+                            })
+                            .when(disabled, |this| {
+                                this.bg(if checked {
+                                    colors.track_on.hsla().alpha(0.5)
+                                } else {
+                                    colors.track_off.hsla().alpha(0.5)
+                                })
+                            })
+                            .when(is_focused, |this| this.focus_ring_style(window, cx))
+                            .child(
+                                SwitchThumb::new(checked)
+                                    .disabled(disabled)
+                                    .rounded(radius)
+                                    .size(thumb_size)
+                                    .inset_s(thumb_x, cx)
+                                    .bg(if checked {
+                                        colors.thumb_on.hsla()
+                                    } else {
+                                        colors.thumb_off.hsla()
+                                    }),
+                            ),
+                    )
+                    .when_some(label, |this, label| {
+                        this.child(
+                            div()
+                                .min_w_0()
+                                .line_height(track_height)
+                                .text_size(px(theme.text.body))
+                                .child(label),
+                        )
+                    }),
+            )
     }
 }
 
