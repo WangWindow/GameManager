@@ -1,0 +1,11 @@
+# Built-in scan scheme.
+#
+# Patterns are unanchored regular expressions matched against paths relative
+# to the selected scan root. Directory paths end with "/".
+
+[default]
+depth = 4
+exclude = [
+    '(?i)(^|/)(MTool|node_modules|locales|redist|swiftshader)(/|$)',
+    '(?i)(^|/)(unins|uninstall|setup|installer|crashpad|crashreport)[^/]*$',
+]

@@ -1,0 +1,15 @@
+[package]
+name = "gamemanager-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gamemanager-core = { workspace = true }
+gamemanager-log = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
+
+[dev-dependencies]
+regex = { workspace = true }
