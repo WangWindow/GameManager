@@ -30,6 +30,8 @@ pub(super) enum DepthStep {
     Increase,
 }
 
+type DepthHandler = Rc<dyn Fn(DepthStep, &mut gpui::Window, &mut gpui::App)>;
+
 /// Moves a depth by one level without leaving `0..=MAX_DEPTH`.
 pub(super) fn step_depth(current: usize, step: DepthStep) -> usize {
     match step {
@@ -61,7 +63,7 @@ pub(super) fn depth_stepper(
     let next_up = step_depth(depth, DepthStep::Increase);
     let down_enabled = !busy && can_step_depth(depth, DepthStep::Decrease);
     let up_enabled = !busy && can_step_depth(depth, DepthStep::Increase);
-    let on_step: Rc<dyn Fn(DepthStep, &mut gpui::Window, &mut gpui::App)> = Rc::new(on_step);
+    let on_step: DepthHandler = Rc::new(on_step);
     let decrease = on_step.clone();
     let increase = on_step;
 
