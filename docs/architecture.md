@@ -159,7 +159,9 @@ The desktop is one library page:
 
 - title bar with app identity, Scan, Add, and a direct Settings gear;
 - library header with card/list toggle, density, sort, search, runner filter,
-  and refresh;
+  and refresh; scan and settings use a bounded minus/value/plus depth control;
+- entry pickers separate file selection from NW.js package-folder selection,
+  because the Wayland portal cannot combine both modes;
 - Settings is tabbed: General, Components, Python, and Maintenance. Wine prefixes
   are managed within the UMU component;
 - one scroll region for the card grid or list rows;
@@ -171,6 +173,11 @@ tabs above a scrolling content area. Each dialog owns one draft, scrolls its own
 body, and keeps its footer actions visible. Closing a dialog
 discards scan review state and editor drafts; saving publishes through the
 same message API.
+
+`Components` in Settings means shared runtime components (NW.js, UMU, and
+Wine prefixes), not design widgets or runner plugins. The `plugin` crate holds
+launch strategies; `ui-components` holds reusable controls. The two names stay
+separate because the managed objects are runtimes, not installable UI plugins.
 
 `crates/ui-kit` exposes the GPUI backend and the complete embedded icon catalog.
 `crates/ui-theme` defines six semantic sRGB palettes. `crates/ui-components`
@@ -190,8 +197,10 @@ the same sorted `GameSummary` data.
 
 Control styles draw from [shadcn/ui](https://ui.shadcn.com/docs/theming),
 [Fluent 2](https://fluent2.microsoft.design/), and
-[GitHub Primer](https://primer.style/). Path fields pair the value with a
-folder action and, when editable, a native picker.
+[GitHub Primer](https://primer.style/). Shape, density, switch geometry,
+surface treatment, and native shadow differ by style even when the palette is
+unchanged. Path fields pair the value with a folder action and, when editable,
+a native picker.
 
 ### Control library
 

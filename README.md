@@ -27,6 +27,10 @@ Neutral variants; the old `system` preference maps to Neutral Dark.
 | UMU | Windows executable |
 | External | Arbitrary regular file plus a custom command |
 
+The entry field offers two picker actions: choose a game file, or choose an
+NW.js package folder. File and directory selection are separate because the
+Wayland portal enters directory mode when both are requested.
+
 Choose External explicitly when the built-in runners do not cover a game.
 Arguments are literal, one per line. `${game_path}` and `${game_name}` are
 expanded once within each argument, without shell parsing. External appends the
@@ -107,6 +111,11 @@ gamemanager component update nwjs
 ```
 
 The CLI scan prints a preview only. Use the desktop to select results for
-import.
+import. In the desktop, scan depth uses a bounded minus/value/plus control.
+
+NW.js covers come from an explicit cover, the package's `icon` or
+`window.icon` field, then common names such as `cover.png`, `icon.png`, and
+`logo.webp` in the root and usual asset folders. Discovery never recurses or
+follows a path outside the game directory.
 
 [MIT License](LICENSE).
