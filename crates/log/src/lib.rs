@@ -16,7 +16,6 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 /// Log file relative to the application data root.
 pub const LOG_DIRECTORY: &str = "logs";
@@ -157,20 +156,15 @@ impl Logger {
         file.flush()
     }
 
-    /// Writes one line when `level` passes the current filter.
+    /// Writes one aligned line when `level` passes the current filter.
     pub fn log(&self, level: Level, target: &str, arguments: fmt::Arguments<'_>) {
         if !self.enabled(level) {
             return;
         }
-        let timestamp = OffsetDateTime::now_utc()
-            .format(&Rfc3339)
-            .unwrap_or_else(|_| String::from("timestamp-unavailable"));
+        let timestamp = timestamp();
         let thread = std::thread::current();
         let thread = thread.name().unwrap_or("unnamed");
-        let line = format!(
-            "{timestamp} {:<5} [{thread}] [{target}] {arguments}",
-            level.as_str()
-        );
+        let line = format_record(&timestamp, level, target, thread, arguments);
         if let Ok(mut file) = self.file.lock() {
             let _ = writeln!(file, "{line}");
             let _ = file.flush();
@@ -260,6 +254,34 @@ pub fn log(level: Level, target: &str, arguments: fmt::Arguments<'_>) {
     }
 }
 
+/// A compact UTC wall-clock timestamp with millisecond precision.
+fn timestamp() -> String {
+    let now = OffsetDateTime::now_utc();
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        now.hour(),
+        now.minute(),
+        now.second(),
+        now.millisecond()
+    )
+}
+
+/// One record with fixed columns; long thread and target names are not truncated.
+fn format_record(
+    timestamp: &str,
+    level: Level,
+    target: &str,
+    thread: &str,
+    arguments: fmt::Arguments<'_>,
+) -> String {
+    format!(
+        "{timestamp} {:<5} {:<10} {:<28} {arguments}",
+        level.as_str().to_ascii_uppercase(),
+        thread,
+        target
+    )
+}
+
 fn rotate(path: &Path) -> io::Result<()> {
     if fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_LOG_BYTES) {
         let previous = path.with_extension("log.1");
@@ -327,6 +349,22 @@ mod tests {
         assert!(!logger.enabled(Level::Debug));
         logger.set_level(Level::Trace);
         assert!(logger.enabled(Level::Trace));
+    }
+
+    #[test]
+    fn records_use_aligned_columns_and_a_short_timestamp() {
+        let line = format_record(
+            "13:06:37.345",
+            Level::Info,
+            "gamemanager_app::service",
+            "Worker-12",
+            format_args!("preferences saved"),
+        );
+        assert_eq!(
+            line,
+            "13:06:37.345 INFO  Worker-12  gamemanager_app::service     preferences saved"
+        );
+        assert_eq!(line.find("preferences"), Some(59));
     }
 
     #[test]

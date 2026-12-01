@@ -354,14 +354,13 @@ impl Context for Service {
             }
             Message::ClearLog => {
                 gamemanager_log::clear()?;
-                logging::info!("diagnostic log cleared");
                 Ok(Event::LogCleared)
             }
             Message::SavePreferences(preferences) => {
                 preferences.scan.validate()?;
                 self.library.set_preferences(preferences.clone())?;
                 gamemanager_log::set_level(preferences.log_level);
-                logging::info!("preferences saved; log_level={}", preferences.log_level);
+                logging::debug!("preferences saved; log_level={}", preferences.log_level);
                 Ok(Event::PreferencesSaved(preferences))
             }
         };
