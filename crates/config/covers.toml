@@ -1,0 +1,15 @@
+# Automatic cover discovery. Every entry is relative to a game root and is
+# checked without recursive traversal. Directories are tried in order; an empty
+# directory means the game root itself, and stems/extensions are tried in order.
+directories = [
+    "",
+    "assets",
+    "assets/images",
+    "images",
+    "icons",
+    "assets/icons",
+    "assets/images/icons",
+    "resources/app",
+]
+stems = ["cover", "icon", "logo", "thumbnail"]
+extensions = ["png", "jpg", "jpeg", "webp", "ico", "svg"]

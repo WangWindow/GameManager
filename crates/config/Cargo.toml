@@ -13,3 +13,4 @@ toml = { workspace = true }
 
 [dev-dependencies]
 regex = { workspace = true }
+tempfile = { workspace = true }

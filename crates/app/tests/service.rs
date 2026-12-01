@@ -489,3 +489,117 @@ fn clearing_the_diagnostic_log_is_an_explicit_message() {
         Event::LogCleared
     ));
 }
+
+fn nwjs_package(root: &std::path::Path, manifest: &str) {
+    fs::create_dir_all(root).unwrap();
+    fs::write(root.join("package.json"), manifest).unwrap();
+    fs::write(root.join("index.html"), "<html>Game</html>").unwrap();
+}
+
+fn nwjs_draft(entry: &std::path::Path) -> GameDraft {
+    GameDraft {
+        title: "Package Game".into(),
+        root: None,
+        entry: entry.to_path_buf(),
+        runner: RunnerKind::Nwjs,
+        explicit_runner: true,
+        command: None,
+        arguments: Vec::new(),
+        cover: None,
+        wine_prefix: None,
+    }
+}
+
+#[test]
+fn package_icon_is_used_for_nwjs_package_targets() {
+    let temp = tempfile::tempdir().unwrap();
+    let package = temp.path().join("package");
+    nwjs_package(
+        &package,
+        r#"{"name":"game","main":"index.html","icon":"art/banner.png"}"#,
+    );
+    fs::create_dir_all(package.join("art")).unwrap();
+    fs::write(package.join("art/banner.png"), "png").unwrap();
+
+    let service = Service::new(temp.path().join("data"));
+    service
+        .dispatch(Message::AddGame(nwjs_draft(&package)))
+        .unwrap();
+    assert_eq!(
+        snapshot(&service).games[0].cover_image,
+        Some(fs::canonicalize(package.join("art/banner.png")).unwrap())
+    );
+}
+
+#[test]
+fn package_icon_paths_cannot_escape_the_package_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let package = temp.path().join("package");
+    nwjs_package(
+        &package,
+        r#"{"name":"game","main":"index.html","icon":"../outside.png"}"#,
+    );
+    fs::write(temp.path().join("outside.png"), "png").unwrap();
+
+    let service = Service::new(temp.path().join("data"));
+    service
+        .dispatch(Message::AddGame(nwjs_draft(&package)))
+        .unwrap();
+    assert_eq!(snapshot(&service).games[0].cover_image, None);
+}
+
+#[test]
+fn configured_fallback_finds_icon_and_asset_cover_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let icons = temp.path().join("icons-game");
+    executable(&icons.join("Game.sh"));
+    fs::create_dir_all(icons.join("icons")).unwrap();
+    fs::write(icons.join("icons/icon.png"), "png").unwrap();
+
+    let assets = temp.path().join("assets-game");
+    executable(&assets.join("Game.sh"));
+    fs::create_dir_all(assets.join("assets")).unwrap();
+    fs::write(assets.join("assets/cover.webp"), "webp").unwrap();
+
+    let service = Service::new(temp.path().join("data"));
+    let mut icons_draft = draft(&icons.join("Game.sh"));
+    icons_draft.title = "Icons".into();
+    service.dispatch(Message::AddGame(icons_draft)).unwrap();
+    let mut assets_draft = draft(&assets.join("Game.sh"));
+    assets_draft.title = "Assets".into();
+    service.dispatch(Message::AddGame(assets_draft)).unwrap();
+
+    let state = snapshot(&service);
+    assert_eq!(
+        state.games[0].cover_image,
+        Some(fs::canonicalize(icons.join("icons/icon.png")).unwrap())
+    );
+    assert_eq!(
+        state.games[1].cover_image,
+        Some(fs::canonicalize(assets.join("assets/cover.webp")).unwrap())
+    );
+}
+
+#[test]
+fn explicit_cover_wins_over_package_icon_and_fallback() {
+    let temp = tempfile::tempdir().unwrap();
+    let package = temp.path().join("package");
+    nwjs_package(
+        &package,
+        r#"{"name":"game","main":"index.html","icon":"art/banner.png"}"#,
+    );
+    fs::create_dir_all(package.join("art")).unwrap();
+    fs::write(package.join("art/banner.png"), "png").unwrap();
+    fs::write(package.join("cover.png"), "png").unwrap();
+    let chosen = temp.path().join("chosen.png");
+    fs::write(&chosen, "png").unwrap();
+
+    let service = Service::new(temp.path().join("data"));
+    let mut game = nwjs_draft(&package);
+    game.cover = Some(chosen.clone());
+    service.dispatch(Message::AddGame(game)).unwrap();
+    assert_eq!(
+        snapshot(&service).games[0].cover_image,
+        Some(fs::canonicalize(&chosen).unwrap())
+    );
+}

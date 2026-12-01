@@ -469,14 +469,16 @@ fn discover_covers(games: &[Game]) -> HashMap<u64, PathBuf> {
     for game in games {
         let cover = game
             .cover
-            .clone()
+            .as_ref()
             .filter(|path| path.is_file())
-            .or_else(|| {
-                ["cover.png", "cover.jpg", "cover.webp", "icon.png"]
-                    .iter()
-                    .map(|name| game.root.join(name))
-                    .find(|path| path.is_file())
-            });
+            .cloned()
+            .or_else(|| match &game.target {
+                LaunchTarget::Nwjs {
+                    entry: NwjsEntry::Package { root },
+                } => gamemanager_config::package_icon(root),
+                _ => None,
+            })
+            .or_else(|| gamemanager_config::discover_cover(&game.root));
         if let Some(cover) = cover {
             covers.insert(game.id, cover);
         }
