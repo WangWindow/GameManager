@@ -1,19 +1,18 @@
 //! Scan dialog: folder, options, and candidate selection before import.
 
+use std::rc::Rc;
+
 use gamemanager_ui_kit::backend as gpui;
 use gamemanager_ui_kit::backend::assets::IconName;
-use gamemanager_ui_kit::backend::component::button::Button;
-use gamemanager_ui_kit::backend::component::{
-    Disableable as _, Icon, Sizable as _, StyledExt as _,
-};
+use gamemanager_ui_kit::backend::component::{Icon, StyledExt as _};
 use gamemanager_ui_kit::backend::prelude::FluentBuilder as _;
 use gamemanager_ui_kit::backend::{
-    AnyElement, Entity, FontWeight, IntoElement, ParentElement as _, Styled as _, px,
+    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, px,
 };
 
-use gamemanager_api::RunnerKind;
+use gamemanager_api::{MAX_DEPTH, RunnerKind};
 use gamemanager_ui_components::form_controls::TextArea;
-use gamemanager_ui_components::navigation::{DropdownMenu as _, PopupMenuItem};
 use gamemanager_ui_components::selection::Checkbox;
 use gamemanager_ui_components::setting_row;
 use gamemanager_ui_components::theme::{ColorExt, UiTheme};
@@ -23,6 +22,109 @@ use gamemanager_ui_components::{
 
 use super::controls::runner_icon;
 use super::shell::Desktop;
+
+/// A single step of the scan-depth control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DepthStep {
+    Decrease,
+    Increase,
+}
+
+/// Moves a depth by one level without leaving `0..=MAX_DEPTH`.
+pub(super) fn step_depth(current: usize, step: DepthStep) -> usize {
+    match step {
+        DepthStep::Decrease => current.saturating_sub(1),
+        DepthStep::Increase => current.saturating_add(1).min(MAX_DEPTH),
+    }
+}
+
+/// Whether a step would change the depth.
+pub(super) fn can_step_depth(depth: usize, step: DepthStep) -> bool {
+    step_depth(depth, step) != depth
+}
+
+/// A compact `− value +` control for the search depth.
+///
+/// Steps are relative so the owner can apply them to the authoritative
+/// current value. The scan dialog keeps the change temporary; settings
+/// persists it through the usual preference save path.
+pub(super) fn depth_stepper(
+    theme: &UiTheme,
+    id: impl Into<gpui::ElementId>,
+    depth: usize,
+    busy: bool,
+    aria_label: &'static str,
+    on_step: impl Fn(DepthStep, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let id = id.into();
+    let next_down = step_depth(depth, DepthStep::Decrease);
+    let next_up = step_depth(depth, DepthStep::Increase);
+    let down_enabled = !busy && can_step_depth(depth, DepthStep::Decrease);
+    let up_enabled = !busy && can_step_depth(depth, DepthStep::Increase);
+    let on_step: Rc<dyn Fn(DepthStep, &mut gpui::Window, &mut gpui::App)> = Rc::new(on_step);
+    let decrease = on_step.clone();
+    let increase = on_step;
+
+    gpui::div()
+        .h_flex()
+        .items_center()
+        .flex_shrink_0()
+        .rounded(px(theme.radius.control))
+        .border_1()
+        .border_color(theme.color.border.hsla())
+        .bg(theme.color.surface.hsla())
+        .overflow_hidden()
+        .child(
+            AppButton::new((id.clone(), "decrease"))
+                .icon(IconName::Minus)
+                .small()
+                .disabled(!down_enabled)
+                .tooltip(if down_enabled {
+                    "One level shallower"
+                } else if busy {
+                    "Unavailable while busy"
+                } else {
+                    "Shallowest depth"
+                })
+                .aria_label(format!("Decrease {aria_label} from {depth} to {next_down}"))
+                .on_click(move |_, window, cx| decrease(DepthStep::Decrease, window, cx)),
+        )
+        .child(
+            gpui::div()
+                .h_flex()
+                .items_center()
+                .justify_center()
+                .min_w(px(32.0))
+                .h(px(24.0))
+                .text_size(px(theme.text.body))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if busy {
+                    theme.color.text_tertiary.hsla()
+                } else {
+                    theme.color.text.hsla()
+                })
+                .id((id.clone(), "value"))
+                .role(gpui::Role::Label)
+                .aria_value(format!("{aria_label}: {depth}"))
+                .child(depth.to_string()),
+        )
+        .child(
+            AppButton::new((id, "increase"))
+                .icon(IconName::Plus)
+                .small()
+                .disabled(!up_enabled)
+                .tooltip(if up_enabled {
+                    "One level deeper"
+                } else if busy {
+                    "Unavailable while busy"
+                } else {
+                    "Deepest depth"
+                })
+                .aria_label(format!("Increase {aria_label} from {depth} to {next_up}"))
+                .on_click(move |_, window, cx| increase(DepthStep::Increase, window, cx)),
+        )
+        .into_any_element()
+}
 
 pub(super) fn scan_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyElement {
     let Some(scan) = &app.scan else {
@@ -61,30 +163,21 @@ pub(super) fn scan_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiThem
         .into_any_element();
 
     let depth_entity = view.clone();
-    let depth_value = scan.depth;
-    let depth = Button::new("scan-depth")
-        .label(depth_value.to_string())
-        .dropdown_caret(true)
-        .outline()
-        .small()
-        .disabled(busy)
-        .dropdown_menu(move |menu, _, _| {
-            let mut menu = menu;
-            for value in (0..=8).chain([12, 16]) {
-                let entity = depth_entity.clone();
-                menu = menu.item(PopupMenuItem::new(value.to_string()).on_click(
-                    move |_, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            if let Some(scan) = this.scan.as_mut() {
-                                scan.depth = value;
-                            }
-                            cx.notify();
-                        });
-                    },
-                ));
-            }
-            menu
-        });
+    let depth = depth_stepper(
+        theme,
+        "scan-depth",
+        scan.depth,
+        busy,
+        "scan depth",
+        move |step, _, cx| {
+            depth_entity.update(cx, |this, cx| {
+                if let Some(scan) = this.scan.as_mut() {
+                    scan.depth = step_depth(scan.depth, step);
+                }
+                cx.notify();
+            });
+        },
+    );
 
     let mut preferred = gpui::div().h_flex().gap(px(3.0));
     for (index, kind) in [RunnerKind::Native, RunnerKind::Nwjs, RunnerKind::Umu]
@@ -318,4 +411,33 @@ pub(super) fn scan_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiThem
         body = body.child(results);
     }
     body.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn depth_steps_move_one_level_within_bounds() {
+        assert_eq!(step_depth(4, DepthStep::Decrease), 3);
+        assert_eq!(step_depth(4, DepthStep::Increase), 5);
+        assert_eq!(step_depth(1, DepthStep::Decrease), 0);
+        assert_eq!(step_depth(MAX_DEPTH - 1, DepthStep::Increase), MAX_DEPTH);
+    }
+
+    #[test]
+    fn depth_steps_clamp_at_both_ends() {
+        assert_eq!(step_depth(0, DepthStep::Decrease), 0);
+        assert_eq!(step_depth(MAX_DEPTH, DepthStep::Increase), MAX_DEPTH);
+        assert!(!can_step_depth(0, DepthStep::Decrease));
+        assert!(!can_step_depth(MAX_DEPTH, DepthStep::Increase));
+    }
+
+    #[test]
+    fn depth_steps_are_available_inside_the_range() {
+        assert!(can_step_depth(0, DepthStep::Increase));
+        assert!(can_step_depth(MAX_DEPTH, DepthStep::Decrease));
+        assert!(can_step_depth(4, DepthStep::Decrease));
+        assert!(can_step_depth(4, DepthStep::Increase));
+    }
 }

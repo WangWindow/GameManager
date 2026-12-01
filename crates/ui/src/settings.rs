@@ -2,10 +2,7 @@
 
 use gamemanager_ui_kit::backend as gpui;
 use gamemanager_ui_kit::backend::assets::IconName;
-use gamemanager_ui_kit::backend::component::button::Button;
-use gamemanager_ui_kit::backend::component::{
-    Disableable as _, Icon, Sizable as _, StyledExt as _,
-};
+use gamemanager_ui_kit::backend::component::{Icon, StyledExt as _};
 use gamemanager_ui_kit::backend::prelude::FluentBuilder as _;
 use gamemanager_ui_kit::backend::{
     AnyElement, Entity, IntoElement, ParentElement as _, Styled as _, Window, px,
@@ -16,7 +13,6 @@ use gamemanager_api::{
 };
 use gamemanager_ui_components::composition::scroll_area;
 use gamemanager_ui_components::form_controls::NativeSelect;
-use gamemanager_ui_components::navigation::{DropdownMenu as _, PopupMenuItem};
 use gamemanager_ui_components::selection::Switch;
 use gamemanager_ui_components::theme::{ColorExt, UiTheme};
 use gamemanager_ui_components::{
@@ -27,6 +23,7 @@ use super::components::components_content;
 use super::controls::path_field;
 use super::paths::{DATA_ROOT, LIBRARY_FILE, LOG_FILE, PROFILES, RUNTIMES};
 use super::python::python_content;
+use super::scan::{depth_stepper, step_depth};
 use super::shell::{Desktop, SettingsTab, palette_for};
 
 pub(super) fn settings_content(
@@ -207,29 +204,20 @@ fn general_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEle
     );
 
     let depth_entity = view.clone();
-    let depth = preferences.scan.depth;
-    let depth_button = Button::new("settings-depth")
-        .label(depth.to_string())
-        .dropdown_caret(true)
-        .outline()
-        .small()
-        .disabled(busy)
-        .dropdown_menu(move |menu, _, _| {
-            let mut menu = menu;
-            for value in (0..=8).chain([12, 16]) {
-                let entity = depth_entity.clone();
-                menu = menu.item(PopupMenuItem::new(value.to_string()).on_click(
-                    move |_, window, cx| {
-                        entity.update(cx, |this, cx| {
-                            let mut preferences = this.preferences.clone();
-                            preferences.scan.depth = value;
-                            this.save_preferences(preferences, window, cx);
-                        });
-                    },
-                ));
-            }
-            menu
-        });
+    let depth = depth_stepper(
+        theme,
+        "settings-depth",
+        preferences.scan.depth,
+        busy,
+        "scan depth",
+        move |step, window, cx| {
+            depth_entity.update(cx, |this, cx| {
+                let mut preferences = this.preferences.clone();
+                preferences.scan.depth = step_depth(preferences.scan.depth, step);
+                this.save_preferences(preferences, window, cx);
+            });
+        },
+    );
 
     let mut preferred = gpui::div().h_flex().gap(px(3.0));
     for (index, kind) in [RunnerKind::Native, RunnerKind::Nwjs, RunnerKind::Umu]
@@ -261,7 +249,7 @@ fn general_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEle
         theme,
         "Scanning",
         [
-            row(theme, "Depth", Some("Folder levels"), depth_button),
+            row(theme, "Depth", Some("Folder levels"), depth),
             row(
                 theme,
                 "Preferred entry",

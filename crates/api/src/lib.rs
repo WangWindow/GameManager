@@ -9,7 +9,7 @@ mod model;
 
 pub use context::Context;
 pub use error::ApiError;
-pub use gamemanager_config::{DesignSystem, Level, Preferences};
+pub use gamemanager_config::{DesignSystem, Level, MAX_DEPTH, Preferences};
 pub use gamemanager_core::{
     Component, LaunchTarget, OperationProgress, RunnerKind, validate_wine_prefix_id,
 };
