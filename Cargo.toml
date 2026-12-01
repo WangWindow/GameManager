@@ -4,6 +4,7 @@ members = [
     "crates/log",
     "crates/config",
     "crates/sandbox",
+    "crates/plugin",
 ]
 resolver = "3"
 
