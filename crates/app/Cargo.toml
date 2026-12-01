@@ -1,0 +1,20 @@
+[package]
+name = "gamemanager-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gamemanager-api = { workspace = true }
+gamemanager-config = { workspace = true }
+gamemanager-core = { workspace = true }
+gamemanager-log = { workspace = true }
+gamemanager-plugin = { workspace = true }
+gamemanager-sandbox = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+tempfile = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]

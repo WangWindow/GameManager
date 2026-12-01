@@ -1,0 +1,485 @@
+//! Application service: the single implementation of the UI-facing API.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use gamemanager_api::{
+    ApiError, ComponentAction, ComponentSummary, Context, Event, GameDraft, GameSummary,
+    LaunchOutcome, Message, OperationProgress, PythonSummary, ScanCandidate, ScanEntry,
+    ScanRequest, ScanSelection, Snapshot, WinePrefixSummary, WineSummary,
+};
+use gamemanager_config::{DEFINITIONS, Paths};
+use gamemanager_core::{
+    Component, Game, LaunchTarget, NewGame, NwjsEntry, RunnerKind, invalid, validate_game_prefix,
+};
+use gamemanager_log as logging;
+use gamemanager_plugin::{self as plugin, Registry};
+use gamemanager_sandbox::LaunchContext;
+
+use crate::library::Library;
+use crate::scan;
+
+/// One application instance shared by the CLI and the desktop UI.
+#[derive(Clone, Debug)]
+pub struct Service {
+    library: Library,
+    runners: Registry,
+}
+
+impl Service {
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            library: Library::new(root),
+            runners: Registry::new(),
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        self.library.root()
+    }
+
+    /// Reads the persisted diagnostic level before the logger is initialized.
+    pub fn log_level(&self) -> io::Result<gamemanager_log::Level> {
+        Ok(self.library.preferences()?.log_level)
+    }
+
+    fn snapshot(&self) -> Result<Snapshot, ApiError> {
+        logging::debug!("loading library snapshot");
+        let games = self.library.list()?;
+        let preferences = self.library.preferences()?;
+        let components = self.component_summaries();
+        let wine = self.wine_summary();
+        let wine_list = self.wine_list()?;
+        let covers = discover_covers(&games);
+        let games: Vec<GameSummary> = games
+            .into_iter()
+            .map(|game| {
+                let wine_ready = game.wine_prefix.as_ref().map_or(wine.ready, |id| {
+                    wine_list
+                        .iter()
+                        .any(|prefix| prefix.id == *id && prefix.ready)
+                });
+                summary(&self.library, &components, wine_ready, &covers, game)
+            })
+            .collect();
+        logging::debug!(
+            "snapshot loaded: games={} components={} wine_ready={}",
+            games.len(),
+            components.len(),
+            wine.ready
+        );
+        Ok(Snapshot {
+            games,
+            components,
+            wine,
+            wine_list,
+            python: self.python_summary(),
+            preferences,
+            data_root: self.library.root().to_path_buf(),
+            log_path: gamemanager_log::current_path()
+                .unwrap_or_else(|| gamemanager_log::log_path(self.library.root())),
+        })
+    }
+
+    fn component_summaries(&self) -> Vec<ComponentSummary> {
+        Component::ALL
+            .into_iter()
+            .map(|component| {
+                let installed = gamemanager_plugin::installed(component, self.library.root());
+                let (version, error) = match installed {
+                    Ok(version) => (version, None),
+                    Err(error) => (None, Some(error.to_string())),
+                };
+                ComponentSummary {
+                    component,
+                    version,
+                    error,
+                    directory: component.directory(self.library.root()),
+                }
+            })
+            .collect()
+    }
+
+    fn wine_summary(&self) -> WineSummary {
+        WineSummary {
+            directory: gamemanager_plugin::wine_prefix(self.library.root()),
+            ready: gamemanager_plugin::wine_ready(self.library.root()),
+        }
+    }
+
+    fn python_summary(&self) -> PythonSummary {
+        let root = self.root();
+        PythonSummary {
+            directory: Paths::new(root.to_path_buf()).python(),
+            interpreter: gamemanager_config::python_path(root),
+            version: DEFINITIONS.python.version.clone(),
+            uv_version: DEFINITIONS.python.uv_version.clone(),
+            ready: plugin::managed_python_ready(root),
+        }
+    }
+
+    fn wine_list(&self) -> io::Result<Vec<WinePrefixSummary>> {
+        Ok(plugin::wine_list(self.root())?
+            .into_iter()
+            .map(|(id, directory, ready)| WinePrefixSummary {
+                id,
+                directory,
+                ready,
+            })
+            .collect())
+    }
+
+    fn prepare_wine_prefix(&self, id: String) -> Result<Event, ApiError> {
+        plugin::prepare_wine_prefix(self.root(), Some(&id))?;
+        let directory = plugin::wine_prefix_path(self.root(), Some(&id))?;
+        Ok(Event::WinePrefixPrepared(WinePrefixSummary {
+            id,
+            ready: plugin::prefix_ready(&directory),
+            directory,
+        }))
+    }
+
+    fn validate_prefix_selection(&self, game: &NewGame) -> io::Result<()> {
+        validate_game_prefix(game.target.kind(), game.wine_prefix.as_deref())?;
+        if let Some(id) = game.wine_prefix.as_deref()
+            && !self.wine_list()?.iter().any(|prefix| prefix.id == id)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("Wine prefix '{id}' was not found"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn prepare_wine(&self) -> Result<Event, ApiError> {
+        logging::info!("preparing shared Wine prefix");
+        gamemanager_plugin::prepare_wine(self.library.root())?;
+        let wine = self.wine_summary();
+        logging::info!("shared Wine prefix ready at {}", wine.directory.display());
+        Ok(Event::WinePrepared(wine))
+    }
+
+    fn add_game(&self, draft: GameDraft) -> Result<u64, ApiError> {
+        logging::debug!(
+            "adding game title={:?} runner={:?} entry={}",
+            draft.title,
+            draft.runner,
+            draft.entry.display()
+        );
+        let new = prepare(draft)?;
+        self.validate_prefix_selection(&new)?;
+        let added = self.library.add(vec![new])?;
+        let id = added
+            .first()
+            .map(|game| game.id)
+            .ok_or_else(|| ApiError::new("entry is already in the library"))?;
+        logging::info!("added game id={id}");
+        Ok(id)
+    }
+
+    fn update_game(&self, id: u64, draft: GameDraft) -> Result<u64, ApiError> {
+        logging::debug!("updating game id={id} title={:?}", draft.title);
+        let new = prepare(draft)?;
+        self.validate_prefix_selection(&new)?;
+        self.library.update(id, new)?;
+        logging::info!("updated game id={id}");
+        Ok(id)
+    }
+
+    fn launch(&self, id: u64) -> Result<Event, ApiError> {
+        let game = self
+            .library
+            .list()?
+            .into_iter()
+            .find(|game| game.id == id)
+            .ok_or_else(|| ApiError::new(format!("game {id} not found")))?;
+        let preferences = self.library.preferences()?;
+        let mut context = LaunchContext::new(
+            self.library.root().to_path_buf(),
+            self.library.profile(id),
+            preferences.record_logs,
+        );
+        if game.target.kind() == RunnerKind::Umu {
+            context = context.with_wine_prefix(plugin::wine_prefix_path(
+                self.root(),
+                game.wine_prefix.as_deref(),
+            )?);
+        }
+        logging::info!(
+            "launch id={} title={:?} runner={:?} profile={}",
+            game.id,
+            game.title,
+            game.target.kind(),
+            context.profile.display()
+        );
+        let outcome = self.runners.launch(&game, &context)?;
+        logging::debug!("launch returned {:?}", outcome);
+        Ok(Event::Launched {
+            title: game.title,
+            outcome: match outcome {
+                gamemanager_sandbox::LaunchOutcome::Started => LaunchOutcome::Started,
+                gamemanager_sandbox::LaunchOutcome::HandedOff => LaunchOutcome::HandedOff,
+            },
+        })
+    }
+
+    fn scan(&self, request: ScanRequest) -> Result<Event, ApiError> {
+        logging::info!(
+            "scan directory={} depth={} preferred={:?}",
+            request.directory.display(),
+            request.options.depth,
+            request.options.preferred
+        );
+        request.options.validate()?;
+        let candidates = scan::scan(&request.directory, &request.options)?;
+        logging::info!("scan found {} candidates", candidates.len());
+        let rows = scan::ReviewRow::preview(candidates, &self.library.list()?);
+        Ok(Event::Scanned(
+            rows.into_iter()
+                .map(|row| ScanCandidate {
+                    title: row.candidate.title,
+                    root: row.candidate.root,
+                    duplicate: row.duplicate,
+                    entries: row
+                        .candidate
+                        .entries
+                        .into_iter()
+                        .map(|target| ScanEntry {
+                            runner: target.kind(),
+                            path: target.path().to_path_buf(),
+                            target,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        ))
+    }
+
+    fn import(&self, selections: Vec<ScanSelection>) -> Result<usize, ApiError> {
+        logging::info!("importing {} selected candidates", selections.len());
+        let mut entries = Vec::new();
+        for selection in selections {
+            let Some(entry) = selection.candidate.entries.get(selection.entry) else {
+                return Err(ApiError::new("invalid scan selection"));
+            };
+            let mut new =
+                NewGame::from_target(selection.candidate.title.clone(), entry.target.clone());
+            new.root = Some(selection.candidate.root.clone());
+            entries.push(new);
+        }
+        let count = self.library.add(entries)?.len();
+        logging::info!("imported {count} games");
+        Ok(count)
+    }
+
+    fn component(
+        &self,
+        component: Component,
+        action: ComponentAction,
+        progress: &mut dyn FnMut(OperationProgress),
+    ) -> Result<Event, ApiError> {
+        logging::info!("component action {:?} {}", action, component.key());
+        let root = self.library.root();
+        match action {
+            ComponentAction::Install => plugin::install_with_progress(component, root, progress)?,
+            ComponentAction::Update => plugin::update_with_progress(component, root, progress)?,
+            ComponentAction::Remove => gamemanager_plugin::remove(component, root)?,
+        }
+        let summary = self
+            .component_summaries()
+            .into_iter()
+            .find(|summary| summary.component == component)
+            .ok_or_else(|| ApiError::new("component status is unavailable"))?;
+        logging::info!(
+            "component {} version={:?}",
+            component.key(),
+            summary.version
+        );
+        Ok(Event::ComponentChanged(summary))
+    }
+}
+
+impl Context for Service {
+    fn dispatch(&self, message: Message) -> Result<Event, ApiError> {
+        self.dispatch_with_progress(message, &mut |_| {})
+    }
+
+    fn dispatch_with_progress(
+        &self,
+        message: Message,
+        progress: &mut dyn FnMut(OperationProgress),
+    ) -> Result<Event, ApiError> {
+        let kind = message.kind();
+        logging::debug!("request {kind}");
+        let result = match message {
+            Message::Snapshot => self.snapshot().map(Event::Snapshot),
+            Message::AddGame(draft) => self.add_game(draft).map(|id| Event::GameSaved { id }),
+            Message::UpdateGame { id, draft } => self
+                .update_game(id, draft)
+                .map(|id| Event::GameSaved { id }),
+            Message::RemoveGame { id } => {
+                self.library.remove(id)?;
+                logging::info!("removed game id={id}");
+                Ok(Event::GameRemoved { id })
+            }
+            Message::Launch { id } => self.launch(id),
+            Message::Scan(request) => self.scan(request),
+            Message::Import(selections) => self
+                .import(selections)
+                .map(|count| Event::Imported { count }),
+            Message::Component { component, action } => self.component(component, action, progress),
+            Message::PrepareWine => {
+                progress(OperationProgress::Working {
+                    label: "Preparing Wine prefix",
+                });
+                self.prepare_wine()
+            }
+            Message::PrepareWinePrefix { id } => {
+                progress(OperationProgress::Working {
+                    label: "Preparing Wine prefix",
+                });
+                self.prepare_wine_prefix(id)
+            }
+            Message::RunWineTool { id, program } => {
+                plugin::start_wine_tool(self.root(), id.as_deref(), program.as_deref())
+                    .map(|()| Event::WineToolStarted)
+                    .map_err(ApiError::from)
+            }
+            Message::InstallPython => {
+                plugin::install_managed_python_with_progress(self.root(), progress)
+                    .map(|()| Event::PythonInstalled(self.python_summary()))
+                    .map_err(ApiError::from)
+            }
+            Message::ClearLog => {
+                gamemanager_log::clear()?;
+                logging::info!("diagnostic log cleared");
+                Ok(Event::LogCleared)
+            }
+            Message::SavePreferences(preferences) => {
+                preferences.scan.validate()?;
+                self.library.set_preferences(preferences.clone())?;
+                gamemanager_log::set_level(preferences.log_level);
+                logging::info!("preferences saved; log_level={}", preferences.log_level);
+                Ok(Event::PreferencesSaved(preferences))
+            }
+        };
+        if let Err(error) = &result {
+            logging::error!("{kind} failed: {error}");
+        }
+        result
+    }
+}
+
+fn prepare(draft: GameDraft) -> io::Result<NewGame> {
+    let target = if draft.explicit_runner {
+        target_for(&draft)?
+    } else {
+        LaunchTarget::detect(&draft.entry)?.ok_or_else(|| invalid("unrecognized input"))?
+    };
+    Ok(NewGame {
+        title: draft.title,
+        root: draft.root,
+        target,
+        arguments: draft.arguments,
+        cover: draft.cover,
+        wine_prefix: draft.wine_prefix,
+    })
+}
+
+fn target_for(draft: &GameDraft) -> io::Result<LaunchTarget> {
+    match draft.runner {
+        RunnerKind::Native => Ok(LaunchTarget::Native {
+            program: draft.entry.clone(),
+        }),
+        RunnerKind::Umu => Ok(LaunchTarget::Umu {
+            program: draft.entry.clone(),
+        }),
+        RunnerKind::External => Ok(LaunchTarget::External {
+            program: draft
+                .command
+                .clone()
+                .filter(|command| !command.as_os_str().is_empty())
+                .ok_or_else(|| invalid("external command is required"))?,
+            input: draft.entry.clone(),
+        }),
+        RunnerKind::Nwjs => Ok(LaunchTarget::Nwjs {
+            entry: if gamemanager_core::is_html(&draft.entry) {
+                NwjsEntry::Html {
+                    document: draft.entry.clone(),
+                }
+            } else {
+                let root = if draft
+                    .entry
+                    .file_name()
+                    .is_some_and(|name| name == "package.json")
+                {
+                    draft.entry.parent().unwrap_or(&draft.entry).to_path_buf()
+                } else {
+                    draft.entry.clone()
+                };
+                NwjsEntry::Package { root }
+            },
+        }),
+    }
+}
+
+fn summary(
+    library: &Library,
+    components: &[ComponentSummary],
+    wine_ready: bool,
+    covers: &HashMap<u64, PathBuf>,
+    game: Game,
+) -> GameSummary {
+    let (entry, command) = match &game.target {
+        LaunchTarget::External { program, input } => (input.clone(), Some(program.clone())),
+        target => (target.path().to_path_buf(), None),
+    };
+    let needs_component = match game.target.kind() {
+        RunnerKind::Nwjs => Some(Component::Nwjs),
+        RunnerKind::Umu => Some(Component::Umu),
+        _ => None,
+    };
+    let missing_component = needs_component.is_some_and(|component| {
+        !components
+            .iter()
+            .any(|status| status.component == component && status.version.is_some())
+    });
+    let missing_wine = game.target.kind() == RunnerKind::Umu && !wine_ready;
+    let needs_setup = missing_component || missing_wine;
+    GameSummary {
+        id: game.id,
+        title: game.title,
+        root: game.root,
+        entry,
+        runner: game.target.kind(),
+        command,
+        arguments: game.arguments,
+        cover: game.cover,
+        cover_image: covers.get(&game.id).cloned(),
+        profile: library.profile(game.id),
+        needs_setup,
+        wine_prefix: game.wine_prefix,
+    }
+}
+
+fn discover_covers(games: &[Game]) -> HashMap<u64, PathBuf> {
+    let mut covers = HashMap::new();
+    for game in games {
+        let cover = game
+            .cover
+            .clone()
+            .filter(|path| path.is_file())
+            .or_else(|| {
+                ["cover.png", "cover.jpg", "cover.webp", "icon.png"]
+                    .iter()
+                    .map(|name| game.root.join(name))
+                    .find(|path| path.is_file())
+            });
+        if let Some(cover) = cover {
+            covers.insert(game.id, cover);
+        }
+    }
+    covers
+}

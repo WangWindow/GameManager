@@ -5,6 +5,8 @@ members = [
     "crates/config",
     "crates/sandbox",
     "crates/plugin",
+    "crates/api",
+    "crates/app",
 ]
 resolver = "3"
 

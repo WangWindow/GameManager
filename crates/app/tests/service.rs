@@ -1,0 +1,491 @@
+//! The message boundary is exercised exactly as the UI and CLI use it.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+
+use gamemanager_api::{
+    Context, DesignSystem, Event, GameDraft, Level, LibrarySort, LibraryView, Message,
+    OperationProgress, RunnerKind, ScanOptions, ScanRequest, ScanSelection, ThemePreference,
+};
+use gamemanager_config::Preferences;
+
+use gamemanager_app::Service;
+
+fn executable(path: &std::path::Path) {
+    script(path, "#!/bin/sh\nexit 0\n");
+}
+
+fn script(path: &std::path::Path, source: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, source).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn windows_executable(path: &std::path::Path) {
+    let mut bytes = vec![0; 68];
+    bytes[..2].copy_from_slice(b"MZ");
+    bytes[60..64].copy_from_slice(&64_u32.to_le_bytes());
+    bytes[64..].copy_from_slice(b"PE\0\0");
+    fs::write(path, bytes).unwrap();
+}
+
+fn fake_umu(root: &std::path::Path, launcher: &str) {
+    let umu = root.join("runtimes/umu");
+    fs::create_dir_all(&umu).unwrap();
+    fs::write(umu.join("umu-run"), "fixture").unwrap();
+    fs::write(umu.join("version"), "1.4.4").unwrap();
+    script(&gamemanager_config::python_path(root), launcher);
+}
+
+fn draft(path: &std::path::Path) -> GameDraft {
+    GameDraft {
+        title: "Test Game".into(),
+        root: None,
+        entry: path.to_path_buf(),
+        runner: RunnerKind::Native,
+        explicit_runner: false,
+        command: None,
+        arguments: vec!["--flag".into()],
+        cover: None,
+        wine_prefix: None,
+    }
+}
+
+fn snapshot(service: &Service) -> gamemanager_api::Snapshot {
+    let Event::Snapshot(snapshot) = service.dispatch(Message::Snapshot).unwrap() else {
+        panic!("snapshot response expected");
+    };
+    snapshot
+}
+
+#[test]
+fn add_update_remove_cross_the_message_boundary() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = Service::new(temp.path().join("data"));
+    let path = temp.path().join("Game.sh");
+    executable(&path);
+
+    let Event::GameSaved { id } = service.dispatch(Message::AddGame(draft(&path))).unwrap() else {
+        panic!("save response expected");
+    };
+    let state = snapshot(&service);
+    assert_eq!(state.games.len(), 1);
+    assert_eq!(state.games[0].id, id);
+    assert_eq!(state.games[0].runner, RunnerKind::Native);
+    assert_eq!(state.games[0].arguments, ["--flag"]);
+    assert_eq!(
+        state.games[0].profile,
+        temp.path().join("data/profiles").join(id.to_string())
+    );
+
+    let mut edit = draft(&path);
+    edit.title = "Renamed".into();
+    edit.explicit_runner = true;
+    service
+        .dispatch(Message::UpdateGame { id, draft: edit })
+        .unwrap();
+    assert_eq!(snapshot(&service).games[0].title, "Renamed");
+
+    service.dispatch(Message::RemoveGame { id }).unwrap();
+    assert!(snapshot(&service).games.is_empty());
+    assert!(path.exists());
+}
+
+#[test]
+fn scan_preview_imports_only_selected_candidates_and_marks_duplicates() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    executable(&source.join("Adventure.sh"));
+    let service = Service::new(temp.path().join("data"));
+    let Event::Scanned(candidates) = service
+        .dispatch(Message::Scan(ScanRequest {
+            directory: source.clone(),
+            options: ScanOptions::default(),
+        }))
+        .unwrap()
+    else {
+        panic!("scan response expected");
+    };
+    assert_eq!(candidates.len(), 1);
+    assert!(!candidates[0].duplicate);
+    let selection = ScanSelection {
+        candidate: candidates[0].clone(),
+        entry: 0,
+    };
+    let Event::Imported { count } = service.dispatch(Message::Import(vec![selection])).unwrap()
+    else {
+        panic!("import response expected");
+    };
+    assert_eq!(count, 1);
+
+    let Event::Scanned(candidates) = service
+        .dispatch(Message::Scan(ScanRequest {
+            directory: source,
+            options: ScanOptions::default(),
+        }))
+        .unwrap()
+    else {
+        panic!("scan response expected");
+    };
+    assert!(candidates[0].duplicate);
+}
+
+#[test]
+fn preferences_and_errors_round_trip() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = Service::new(temp.path().join("data"));
+    let preferences = Preferences {
+        theme: ThemePreference::CatppuccinMocha,
+        style: DesignSystem::Fluent,
+        record_logs: false,
+        view: LibraryView::Cards,
+        compact_grid: true,
+        sort: LibrarySort::Runner,
+        log_level: Level::Debug,
+        scan: ScanOptions {
+            depth: 2,
+            exclude: vec!["ignored/".into()],
+            preferred: RunnerKind::Nwjs,
+        },
+    };
+    let Event::PreferencesSaved(saved) = service
+        .dispatch(Message::SavePreferences(preferences.clone()))
+        .unwrap()
+    else {
+        panic!("preference response expected");
+    };
+    assert_eq!(saved, preferences);
+    assert_eq!(snapshot(&service).preferences, preferences);
+
+    let path = temp.path().join("Game.sh");
+    executable(&path);
+    let mut invalid = draft(&path);
+    invalid.title.clear();
+    let error = service.dispatch(Message::AddGame(invalid)).unwrap_err();
+    assert!(
+        error.to_string().contains("title cannot be empty"),
+        "{error}"
+    );
+}
+
+#[test]
+fn component_status_is_part_of_the_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = Service::new(temp.path().join("data"));
+    let state = snapshot(&service);
+    assert_eq!(state.components.len(), 2);
+    for component in state.components {
+        assert!(component.version.is_none());
+        assert!(component.directory.starts_with(temp.path().join("data")));
+    }
+    assert_eq!(
+        state.wine.directory,
+        temp.path().join("data/runtimes/umu/wine")
+    );
+    assert!(!state.wine.ready);
+    assert!(state.wine_list.is_empty());
+    assert!(!state.python.ready);
+    assert_eq!(
+        state.python.interpreter,
+        gamemanager_config::python_path(service.root())
+    );
+}
+
+#[test]
+fn umu_games_need_setup_until_the_shared_wine_prefix_exists() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("data");
+    fake_umu(&root, "#!/bin/sh\nexit 0\n");
+
+    let game = temp.path().join("Game.exe");
+    windows_executable(&game);
+
+    let service = Service::new(root.clone());
+    let mut draft = draft(&game);
+    draft.runner = RunnerKind::Umu;
+    draft.explicit_runner = true;
+    service.dispatch(Message::AddGame(draft)).unwrap();
+    assert!(snapshot(&service).games[0].needs_setup);
+    assert!(!snapshot(&service).wine.ready);
+
+    fs::create_dir_all(root.join("runtimes/umu/wine/drive_c")).unwrap();
+    fs::write(root.join("runtimes/umu/wine/system.reg"), "prefix").unwrap();
+    assert!(!snapshot(&service).games[0].needs_setup);
+    assert!(snapshot(&service).wine.ready);
+}
+
+#[test]
+fn named_prefix_selection_persists_and_controls_launch() {
+    use gamemanager_api::{Component, ComponentAction};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("data");
+    fake_umu(
+        &root,
+        r#"#!/bin/sh
+case "$4" in
+    wineboot|*wineboot.exe|createprefix)
+        mkdir -p "$WINEPREFIX/drive_c"
+        test -f "$WINEPREFIX/system.reg" || printf 'ready\n' > "$WINEPREFIX/system.reg"
+        ;;
+    winecfg|*winecfg.exe)
+        printf '%s\n' "$WINEPREFIX" > "$WINEPREFIX/configured"
+        ;;
+    *)
+        printf '%s\n%s\n' "$WINEPREFIX" "$4" > "$WINEPREFIX/started"
+        ;;
+esac
+"#,
+    );
+    let service = Service::new(root.clone());
+    assert!(matches!(
+        service.dispatch(Message::InstallPython).unwrap(),
+        Event::PythonInstalled(python) if python.ready
+    ));
+    assert!(
+        service
+            .dispatch(Message::PrepareWinePrefix {
+                id: "../escape".into()
+            })
+            .is_err()
+    );
+    let id = "adventure";
+    let prepare = || Message::PrepareWinePrefix { id: id.into() };
+    let mut progress = Vec::new();
+    let Event::WinePrefixPrepared(prefix) = service
+        .dispatch_with_progress(prepare(), &mut |update| progress.push(update))
+        .unwrap()
+    else {
+        panic!("prefix response expected");
+    };
+    assert!(matches!(
+        progress.first(),
+        Some(OperationProgress::Working { .. })
+    ));
+    assert!(prefix.ready);
+    assert_eq!(prefix.directory, root.join("wine-prefixes/adventure"));
+
+    let native = temp.path().join("Game.sh");
+    executable(&native);
+    let mut native_draft = draft(&native);
+    native_draft.wine_prefix = Some(id.into());
+    assert!(service.dispatch(Message::AddGame(native_draft)).is_err());
+
+    let src = temp.path().join("Adventure.exe");
+    windows_executable(&src);
+    let mut draft = draft(&src);
+    draft.wine_prefix = Some("missing".into());
+    assert!(service.dispatch(Message::AddGame(draft.clone())).is_err());
+    draft.wine_prefix = Some(id.into());
+    let Event::GameSaved { id: game_id } =
+        service.dispatch(Message::AddGame(draft.clone())).unwrap()
+    else {
+        panic!("save response expected");
+    };
+
+    let service = Service::new(root.clone());
+    let state = snapshot(&service);
+    assert_eq!(state.games[0].wine_prefix.as_deref(), Some(id));
+    assert!(!state.games[0].needs_setup);
+    assert!(!state.wine.ready);
+    assert!(!state.wine.directory.exists());
+    assert_eq!(state.wine_list.len(), 1);
+    service.dispatch(Message::Launch { id: game_id }).unwrap();
+    assert_eq!(
+        wait_for_text(&prefix.directory.join("started")),
+        format!("{}\n{}\n", prefix.directory.display(), src.display())
+    );
+
+    assert!(matches!(
+        service
+            .dispatch(Message::RunWineTool {
+                id: Some(id.into()),
+                program: None
+            })
+            .unwrap(),
+        Event::WineToolStarted
+    ));
+    assert_eq!(
+        wait_for_text(&prefix.directory.join("configured")).trim(),
+        prefix.directory.to_str().unwrap()
+    );
+    let installer = temp.path().join("Installer with spaces.exe");
+    windows_executable(&installer);
+    fs::remove_file(prefix.directory.join("started")).unwrap();
+    service
+        .dispatch(Message::RunWineTool {
+            id: Some(id.into()),
+            program: Some(installer.clone()),
+        })
+        .unwrap();
+    assert_eq!(
+        wait_for_text(&prefix.directory.join("started")),
+        format!("{}\n{}\n", prefix.directory.display(), installer.display())
+    );
+    fs::remove_file(prefix.directory.join("system.reg")).unwrap();
+    assert!(snapshot(&service).games[0].needs_setup);
+    assert!(service.dispatch(Message::Launch { id: game_id }).is_err());
+    service.dispatch(prepare()).unwrap();
+    assert!(!snapshot(&service).games[0].needs_setup);
+
+    service.dispatch(Message::PrepareWine).unwrap();
+    draft.wine_prefix = None;
+    service
+        .dispatch(Message::UpdateGame { id: game_id, draft })
+        .unwrap();
+    let state = snapshot(&service);
+    assert!(state.games[0].wine_prefix.is_none());
+    assert!(!state.games[0].needs_setup);
+    service
+        .dispatch(Message::Component {
+            component: Component::Umu,
+            action: ComponentAction::Remove,
+        })
+        .unwrap();
+    let state = snapshot(&service);
+    assert!(state.wine.ready && state.wine_list[0].ready);
+    assert!(state.games[0].needs_setup);
+}
+
+fn wait_for_text(path: &std::path::Path) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Ok(text) = fs::read_to_string(path)
+            && !text.is_empty()
+        {
+            return text;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no output at {path:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn launch_starts_a_native_game_inside_its_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("Game.sh");
+    executable(&path);
+    fs::write(&path, "#!/bin/sh\nprintf '%s\\n' \"$HOME\" > launched\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let service = Service::new(temp.path().join("data"));
+    let Event::GameSaved { id } = service.dispatch(Message::AddGame(draft(&path))).unwrap() else {
+        panic!("save response expected");
+    };
+    let Event::Launched { title, outcome } = service.dispatch(Message::Launch { id }).unwrap()
+    else {
+        panic!("launch response expected");
+    };
+    assert_eq!(title, "Test Game");
+    assert_eq!(outcome, gamemanager_api::LaunchOutcome::Started);
+    assert_eq!(
+        wait_for_text(&temp.path().join("launched")).trim(),
+        temp.path()
+            .join("data/profiles")
+            .join(id.to_string())
+            .join("home")
+            .display()
+            .to_string()
+    );
+}
+
+#[test]
+fn duplicate_imports_missing_ids_and_invalid_scan_inputs_are_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    executable(&source.join("Game.sh"));
+    let service = Service::new(temp.path().join("data"));
+    let draft = draft(&source.join("Game.sh"));
+    service.dispatch(Message::AddGame(draft.clone())).unwrap();
+    let error = service.dispatch(Message::AddGame(draft)).unwrap_err();
+    assert!(error.to_string().contains("already"), "{error}");
+
+    let error = service
+        .dispatch(Message::RemoveGame { id: 999 })
+        .unwrap_err();
+    assert!(error.to_string().contains("not found"), "{error}");
+
+    let error = service
+        .dispatch(Message::Scan(ScanRequest {
+            directory: source.clone(),
+            options: ScanOptions {
+                depth: 17,
+                ..ScanOptions::default()
+            },
+        }))
+        .unwrap_err();
+    assert!(error.to_string().contains("depth"), "{error}");
+
+    let Event::Scanned(candidates) = service
+        .dispatch(Message::Scan(ScanRequest {
+            directory: source,
+            options: ScanOptions::default(),
+        }))
+        .unwrap()
+    else {
+        panic!("scan response expected");
+    };
+    let mut selection = ScanSelection {
+        candidate: candidates[0].clone(),
+        entry: 0,
+    };
+    selection.entry = 99;
+    let error = service
+        .dispatch(Message::Import(vec![selection]))
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("invalid scan selection"),
+        "{error}"
+    );
+
+    let Event::Imported { count } = service.dispatch(Message::Import(Vec::new())).unwrap() else {
+        panic!("import response expected");
+    };
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn snapshot_exposes_the_log_path_and_persisted_log_level() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = Service::new(temp.path().join("data"));
+    assert_eq!(service.log_level().unwrap(), Level::Info);
+    let state = snapshot(&service);
+    assert!(state.log_path.ends_with("logs/gamemanager.log"));
+    assert_eq!(state.preferences.log_level, Level::Info);
+}
+
+#[test]
+fn wine_preparation_and_component_removal_cross_the_error_boundary() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = Service::new(temp.path().join("data"));
+    let error = service.dispatch(Message::PrepareWine).unwrap_err();
+    assert!(
+        error.to_string().contains("UMU is not installed"),
+        "{error}"
+    );
+
+    let Event::ComponentChanged(status) = service
+        .dispatch(Message::Component {
+            component: gamemanager_api::Component::Nwjs,
+            action: gamemanager_api::ComponentAction::Remove,
+        })
+        .unwrap()
+    else {
+        panic!("component response expected");
+    };
+    assert!(status.version.is_none());
+    assert!(!temp.path().join("data").exists());
+}
+
+#[test]
+fn clearing_the_diagnostic_log_is_an_explicit_message() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = Service::new(temp.path().join("data"));
+    assert!(matches!(
+        service.dispatch(Message::ClearLog).unwrap(),
+        Event::LogCleared
+    ));
+}
