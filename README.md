@@ -1,38 +1,112 @@
 # GameManager
 
-GameManager 是一个使用 Rust 和 Iced 构建的原生桌面游戏管理器。
+A Wayland game launcher for Linux.
 
-## 主要功能
+## Build and run
 
-- 游戏库管理：导入、扫描、搜索和管理本地游戏。
-- 启动方式：支持 native、Bottles、NW.js、mkxp-z 和 external。
-- 运行时管理：导入 mkxp-z，管理 NW.js 与 mkxp-z 运行时。
+Requires Rust 1.100 or newer and a Wayland session for the desktop interface.
+On Debian/Ubuntu, install the native build dependencies:
 
-## 技术栈
+```sh
+sudo apt install build-essential pkg-config libxkbcommon-dev
+cargo run --release
+```
 
-- Rust 2024
-- Iced 0.14
-- Toasty 0.10 + SQLite
-- NW.js、mkxp-z 和 Bottles 集成
+In **Settings > General**, choose a **Control style** (Shadcn Base, Fluent,
+or GitHub) and a **Color theme** independently. Shadcn Base with Neutral Dark
+is the default. Neutral Light, Catppuccin Mocha and Latte, and GitHub Dark and
+Light are also available. Earlier `light` and `dark` preferences map to their
+Neutral variants; the old `system` preference maps to Neutral Dark.
 
-## 快速开始
+## Entries and runners
 
-1. 安装 Rust stable
+| Runner | Input |
+| --- | --- |
+| Native | Linux executable or runnable script |
+| NW.js | Package directory, `package.json`, or standalone HTML |
+| UMU | Windows executable |
+| External | Arbitrary regular file plus a custom command |
 
-2. 开发模式启动
+Choose External explicitly when the built-in runners do not cover a game.
+Arguments are literal, one per line. `${game_path}` and `${game_name}` are
+expanded once within each argument, without shell parsing. External appends the
+input path if no `${game_path}` token is present. Configure a shell explicitly
+if shell behavior is needed.
 
- ```bash
- cargo run -p gamemanager-desktop
- ```
+## Shared components and isolated data
 
-1. 构建发布版
+NW.js has one shared installation with Install, Update, and Remove actions.
+An update validates the replacement before switching installations, then
+removes the old version. Failed publication restores the previous installation.
 
- ```bash
- cargo build --release -p gamemanager-desktop
- ```
+Install UMU and open **Settings > Components > UMU** to prepare the default
+Wine prefix or create a named one. In Game Settings, select the Wine prefix
+for an UMU game. Games without a selection keep using the original default.
+From a ready prefix, open Wine Configuration or run a selected Windows
+executable. Wine prefixes share UMU's Proton runtime, not their registries or C:
+drives. Close programs using a prefix before repairing it; close games before
+updating or removing a component. Removing UMU preserves the prefixes.
 
-## 推荐开发环境
+UMU installs its managed Python automatically. **Settings > Python** shows
+its status and lets you install it separately. uv is used as the installer; it
+is not exposed as a system command or a virtual environment manager.
+The desktop shows byte progress for downloads with a known total, and an
+indeterminate bar when uv or UMU does not report a total.
 
-- VS Code + rust-analyzer
+Data is stored under `$XDG_DATA_HOME/io.choco.gamemanager`, falling back to
+`~/.local/share/io.choco.gamemanager`:
 
----
+```text
+library.toml         Game metadata and application preferences
+profiles/<id>/       Per-game HOME, XDG, temporary, and NW.js data
+runtimes/umu/wine    Original default Wine prefix
+wine-prefixes/<id>/  Named Wine prefixes
+runtimes/            Shared NW.js, UMU, Python, and Proton files
+logs/                Application diagnostics and rotated logs
+```
+
+Diagnostics are written to `logs/gamemanager.log` inside the data directory.
+Use **Settings > Maintenance** to change the level or open the log folder.
+`GAMEMANAGER_LOG=error|warn|info|debug|trace` overrides the level for one run,
+and `GAMEMANAGER_LOG_STDERR=1` mirrors to the terminal. Existing logs at the
+old location are left untouched.
+
+Removing a game removes only its library record, not its files or profile.
+Reimporting creates a new profile; saved data is not transferred automatically.
+Windows games assigned to the same prefix share its registry and installed
+Windows components; per-game HOME/XDG/temp data remains separate. Older
+`profiles/<id>/wine` directories from previous releases are left untouched but
+are no longer used by UMU launches.
+Data-directory isolation is **not a security sandbox**: games and custom commands
+can still access host files and save to explicit paths or their installation
+directory.
+
+## Existing installations
+
+Reimport games through Add or Scan. There is no automatic 0.10.x
+conversion. Old databases, profiles, and Bottles data are left untouched. Do
+not discard old data until required saves have been transferred and verified.
+
+## Command line
+
+The CLI performs the same message API operations without a desktop session:
+
+```sh
+gamemanager --help
+gamemanager add /games/Example/package.json
+gamemanager add-external /games/custom.data custom-runner -- '${game_path}'
+gamemanager list
+gamemanager launch 1
+gamemanager scan /games
+gamemanager component install umu
+gamemanager wine
+gamemanager wine adventure
+gamemanager add --prefix adventure /games/Adventure/Game.exe
+gamemanager component install nwjs
+gamemanager component update nwjs
+```
+
+The CLI scan prints a preview only. Use the desktop to select results for
+import.
+
+[MIT License](LICENSE).
