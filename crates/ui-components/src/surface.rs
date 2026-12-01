@@ -1,4 +1,4 @@
-//! Surfaces, rows, badges, and feedback for the project's Fluent layout.
+//! Surfaces, rows, badges, and feedback shared by the project's control styles.
 
 use gamemanager_ui_kit::backend as gpui;
 use gamemanager_ui_kit::backend::assets::IconName;

@@ -272,6 +272,9 @@ fn project_onto_kit(kit: &mut KitTheme, theme: UiTheme) {
     colors.scrollbar_thumb_hover = c(palette.border_strong);
 
     colors.skeleton = c(palette.surface_hover);
+    // The project Switch resolves a state-dependent thumb pair in
+    // `UiTheme::switch_colors`; these fields remain the unchecked fallback for
+    // native switches.
     colors.switch = c(palette.field_border);
     colors.switch_thumb = c(palette.text);
     colors.slider_bar = c(palette.accent);
