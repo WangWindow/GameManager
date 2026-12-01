@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use gamemanager_api::{
     ApiError, ComponentAction, ComponentSummary, Context, Event, GameDraft, GameSummary,
-    LaunchOutcome, Message, OperationProgress, PythonSummary, ScanCandidate, ScanEntry,
-    ScanRequest, ScanSelection, Snapshot, WinePrefixSummary, WineSummary,
+    LaunchOutcome, Message, OperationProgress, OrphanProfile, PythonSummary, ScanCandidate,
+    ScanEntry, ScanRequest, ScanSelection, Snapshot, WinePrefixSummary, WineSummary,
 };
 use gamemanager_config::{DEFINITIONS, Paths};
 use gamemanager_core::{
@@ -51,6 +51,12 @@ impl Service {
         let components = self.component_summaries();
         let wine = self.wine_summary();
         let wine_list = self.wine_list()?;
+        let orphan_profiles = self
+            .library
+            .orphan_profiles(&games)?
+            .into_iter()
+            .map(|(id, directory)| OrphanProfile { id, directory })
+            .collect();
         let covers = discover_covers(&games);
         let games: Vec<GameSummary> = games
             .into_iter()
@@ -72,6 +78,7 @@ impl Service {
         Ok(Snapshot {
             games,
             components,
+            orphan_profiles,
             wine,
             wine_list,
             python: self.python_summary(),
@@ -314,7 +321,7 @@ impl Context for Service {
         let kind = message.kind();
         logging::debug!("request {kind}");
         let result = match message {
-            Message::Snapshot => self.snapshot().map(Event::Snapshot),
+            Message::Snapshot => self.snapshot().map(Box::new).map(Event::Snapshot),
             Message::AddGame(draft) => self.add_game(draft).map(|id| Event::GameSaved { id }),
             Message::UpdateGame { id, draft } => self
                 .update_game(id, draft)
@@ -323,6 +330,11 @@ impl Context for Service {
                 self.library.remove(id)?;
                 logging::info!("removed game id={id}");
                 Ok(Event::GameRemoved { id })
+            }
+            Message::RemoveOrphanProfile { id } => {
+                self.library.remove_orphan_profile(id)?;
+                logging::info!("removed unused profile id={id}");
+                Ok(Event::OrphanProfileRemoved { id })
             }
             Message::Launch { id } => self.launch(id),
             Message::Scan(request) => self.scan(request),

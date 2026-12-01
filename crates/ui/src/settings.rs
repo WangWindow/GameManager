@@ -349,6 +349,54 @@ fn maintenance_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> An
         ],
     );
 
+    let mut orphan_rows = Vec::new();
+    if app.orphan_profiles.is_empty() {
+        orphan_rows.push(row(
+            theme,
+            "No unused profiles",
+            Some("Profiles in use are kept with their games"),
+            gpui::div(),
+        ));
+    } else {
+        for profile in &app.orphan_profiles {
+            let delete_entity = view.clone();
+            let directory = profile.directory.clone();
+            let id = profile.id;
+            orphan_rows.push(row(
+                theme,
+                format!("Profile {id}"),
+                Some(profile.directory.display().to_string()),
+                gpui::div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        AppButton::new(("orphan-reveal", id))
+                            .icon(IconName::FolderOpen)
+                            .small()
+                            .outline()
+                            .tooltip("Show profile folder")
+                            .on_click(move |_, _, cx| cx.reveal_path(&directory)),
+                    )
+                    .child(
+                        AppButton::new(("orphan-delete", id))
+                            .label("Delete")
+                            .icon(IconName::Trash)
+                            .small()
+                            .danger()
+                            .tooltip("Delete this profile and its saves")
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| {
+                                delete_entity.update(cx, |this, cx| {
+                                    this.delete_orphan_profile(id, window, cx);
+                                });
+                            }),
+                    ),
+            ));
+        }
+    }
+    let profiles = group(theme, "Unused profiles", orphan_rows);
+
     let mut levels = gpui::div().h_flex().gap(px(3.0));
     for (index, level) in Level::ALL.into_iter().enumerate() {
         let entity = view.clone();
@@ -463,6 +511,7 @@ fn maintenance_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> An
         .w_full()
         .gap(px(14.0))
         .child(storage)
+        .child(profiles)
         .child(diagnostics)
         .child(reset)
         .child(about)

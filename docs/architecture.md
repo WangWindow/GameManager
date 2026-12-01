@@ -67,6 +67,7 @@ Snapshot
 AddGame(GameDraft)
 UpdateGame { id, draft }
 RemoveGame { id }
+RemoveOrphanProfile { id }
 Launch { id }
 Scan(ScanRequest)
 Import(Vec<ScanSelection>)
@@ -80,9 +81,9 @@ SavePreferences(Preferences)
 ```
 
 `Event` is the matching response vocabulary: `Snapshot`, `GameSaved`,
-`GameRemoved`, `Launched`, `Scanned`, `Imported`, `ComponentChanged`,
-`WinePrepared`, `WinePrefixPrepared`, `WineToolStarted`, `PythonInstalled`,
-`LogCleared`, and `PreferencesSaved`.
+`GameRemoved`, `OrphanProfileRemoved`, `Launched`, `Scanned`, `Imported`,
+`ComponentChanged`, `WinePrepared`, `WinePrefixPrepared`, `WineToolStarted`,
+`PythonInstalled`, `LogCleared`, and `PreferencesSaved`.
 
 The controller in `gamemanager-ui::shell` runs each message on a background
 task and posts the result back to the GPUI entity. The CLI runs the same
@@ -111,8 +112,10 @@ GPUI view ──Message──► Service::dispatch
 
 The library snapshot is the only persisted application state. It is published
 atomically under a lock. Game profiles and shared runtimes are separate trees;
-removing a library record never removes either. UMU games point to the default
-Wine prefix or a named prefix, while HOME/XDG/temp stay per game. A snapshot
+removing a library record never removes either. Game IDs are monotonic and
+never reused; directories without a current game are listed as unused profiles
+and require explicit deletion. UMU games point to the default Wine prefix or a
+named prefix, while HOME/XDG/temp stay per game. A snapshot
 without a prefix field still selects the original default prefix. Wine
 prefixes are created explicitly; launch never creates a hidden per-game
 Wine tree or falls back to another prefix. Named prefixes are stored outside

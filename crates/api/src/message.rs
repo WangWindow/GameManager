@@ -21,6 +21,10 @@ pub enum Message {
     RemoveGame {
         id: u64,
     },
+    /// Permanently deletes an unused profile directory.
+    RemoveOrphanProfile {
+        id: u64,
+    },
     Launch {
         id: u64,
     },
@@ -54,6 +58,7 @@ impl Message {
             Self::AddGame(_) => "AddGame",
             Self::UpdateGame { .. } => "UpdateGame",
             Self::RemoveGame { .. } => "RemoveGame",
+            Self::RemoveOrphanProfile { .. } => "RemoveOrphanProfile",
             Self::Launch { .. } => "Launch",
             Self::Scan(_) => "Scan",
             Self::Import(_) => "Import",
@@ -71,11 +76,14 @@ impl Message {
 /// Results corresponding to [`Message`] variants.
 #[derive(Clone, Debug)]
 pub enum Event {
-    Snapshot(Snapshot),
+    Snapshot(Box<Snapshot>),
     GameSaved {
         id: u64,
     },
     GameRemoved {
+        id: u64,
+    },
+    OrphanProfileRemoved {
         id: u64,
     },
     Launched {

@@ -55,7 +55,7 @@ fn snapshot(service: &Service) -> gamemanager_api::Snapshot {
     let Event::Snapshot(snapshot) = service.dispatch(Message::Snapshot).unwrap() else {
         panic!("snapshot response expected");
     };
-    snapshot
+    *snapshot
 }
 
 #[test]
@@ -478,6 +478,46 @@ fn wine_preparation_and_component_removal_cross_the_error_boundary() {
     };
     assert!(status.version.is_none());
     assert!(!temp.path().join("data").exists());
+}
+
+#[test]
+fn unused_profiles_are_listed_and_deleted_only_explicitly() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = Service::new(temp.path().join("data"));
+    let path = temp.path().join("Game.sh");
+    executable(&path);
+    let Event::GameSaved { id } = service.dispatch(Message::AddGame(draft(&path))).unwrap() else {
+        panic!("save response expected");
+    };
+    let profile = service.root().join("profiles").join(id.to_string());
+    fs::create_dir_all(profile.join("home")).unwrap();
+    fs::write(profile.join("save.txt"), "progress").unwrap();
+
+    assert!(
+        service
+            .dispatch(Message::RemoveOrphanProfile { id })
+            .is_err()
+    );
+    assert!(profile.join("save.txt").is_file());
+
+    service.dispatch(Message::RemoveGame { id }).unwrap();
+    let outside = temp.path().join("outside-profile");
+    fs::create_dir_all(&outside).unwrap();
+    fs::create_dir_all(service.root().join("profiles/not-a-number")).unwrap();
+    std::os::unix::fs::symlink(&outside, service.root().join("profiles/99")).unwrap();
+    let state = snapshot(&service);
+    assert_eq!(state.orphan_profiles.len(), 1);
+    assert_eq!(state.orphan_profiles[0].id, id);
+    assert_eq!(state.orphan_profiles[0].directory, profile);
+
+    assert!(matches!(
+        service
+            .dispatch(Message::RemoveOrphanProfile { id })
+            .unwrap(),
+        Event::OrphanProfileRemoved { .. }
+    ));
+    assert!(!profile.exists());
+    assert!(snapshot(&service).orphan_profiles.is_empty());
 }
 
 #[test]

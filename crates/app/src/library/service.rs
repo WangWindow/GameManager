@@ -149,6 +149,74 @@ impl Library {
         })
     }
 
+    /// Lists preserved profile directories that no current game references.
+    ///
+    /// Non-numeric entries, files, and symbolic links are ignored; they are
+    /// never offered for deletion.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the profiles directory exists but cannot be read.
+    pub fn orphan_profiles(&self, games: &[Game]) -> io::Result<Vec<(u64, PathBuf)>> {
+        let entries = match fs::read_dir(self.paths.profiles()) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let active: HashSet<u64> = games.iter().map(|game| game.id).collect();
+        let mut profiles = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Ok(id) = name.parse::<u64>() else {
+                continue;
+            };
+            if id == 0 || active.contains(&id) {
+                continue;
+            }
+            let file_type = entry.file_type()?;
+            if !file_type.is_dir() || file_type.is_symlink() {
+                continue;
+            }
+            profiles.push((id, entry.path()));
+        }
+        profiles.sort_by_key(|(id, _)| *id);
+        Ok(profiles)
+    }
+
+    /// Deletes an unused numeric profile directory under the library lock.
+    ///
+    /// Active profiles, symbolic links, and non-directories are rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an active or unsafe profile, or a filesystem
+    /// failure. The library snapshot itself is not modified.
+    pub fn remove_orphan_profile(&self, id: u64) -> io::Result<()> {
+        if id == 0 {
+            return Err(not_found(id));
+        }
+        store::mutate(&self.paths, |snapshot| {
+            if snapshot.games.iter().any(|game| game.id == id) {
+                return Err(invalid("profile belongs to a current game"));
+            }
+            let path = self.paths.profile(id);
+            match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                    fs::remove_dir_all(path)?;
+                }
+                Ok(_) => {
+                    return Err(invalid("unused profile must be a directory, not a link"));
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            Ok(((), false))
+        })
+    }
+
     /// Removes only metadata. Reimporting receives a new profile ID.
     ///
     /// # Errors

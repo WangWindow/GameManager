@@ -76,7 +76,10 @@ and `GAMEMANAGER_LOG_STDERR=1` mirrors to the terminal. Existing logs at the
 old location are left untouched.
 
 Removing a game removes only its library record, not its files or profile.
-Reimporting creates a new profile; saved data is not transferred automatically.
+Game IDs are monotonic and are never reused, so a new import may receive a
+higher ID than the number of visible games. Unused profile directories remain
+on disk; review and delete them explicitly in **Settings > Maintenance >
+Unused profiles**.
 Windows games assigned to the same prefix share its registry and installed
 Windows components; per-game HOME/XDG/temp data remains separate. Older
 `profiles/<id>/wine` directories from previous releases are left untouched but

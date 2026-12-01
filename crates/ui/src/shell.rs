@@ -22,8 +22,8 @@ use smol::Timer;
 
 use gamemanager_api::{
     ApiError, Component, ComponentSummary, DesignSystem, Event, GameSummary, Level, LibrarySort,
-    LibraryView, Message, OperationProgress, Preferences, PythonSummary, RunnerKind, ScanRequest,
-    ScanSelection, Snapshot, ThemePreference, WinePrefixSummary, WineSummary,
+    LibraryView, Message, OperationProgress, OrphanProfile, Preferences, PythonSummary, RunnerKind,
+    ScanRequest, ScanSelection, Snapshot, ThemePreference, WinePrefixSummary, WineSummary,
 };
 
 use gamemanager_ui_components as ui;
@@ -131,6 +131,7 @@ pub(super) struct Desktop {
     pub(super) context: Arc<dyn gamemanager_api::Context>,
     pub(super) games: Vec<GameSummary>,
     pub(super) components: Vec<ComponentSummary>,
+    pub(super) orphan_profiles: Vec<OrphanProfile>,
     pub(super) wine: WineSummary,
     pub(super) wine_list: Vec<WinePrefixSummary>,
     pub(super) python: PythonSummary,
@@ -197,6 +198,7 @@ impl Desktop {
             context,
             games: Vec::new(),
             components: Vec::new(),
+            orphan_profiles: Vec::new(),
             wine: WineSummary {
                 directory: PathBuf::new(),
                 ready: false,
@@ -326,6 +328,7 @@ impl Desktop {
             .collect();
         self.games = snapshot.games;
         self.components = snapshot.components;
+        self.orphan_profiles = snapshot.orphan_profiles;
         self.wine = snapshot.wine;
         self.wine_list = snapshot.wine_list;
         self.python = snapshot.python;
@@ -395,7 +398,7 @@ impl Desktop {
             Message::Snapshot,
             |this, result, window, cx| match result {
                 Ok(Event::Snapshot(snapshot)) => {
-                    this.apply_snapshot(snapshot, window, cx);
+                    this.apply_snapshot(*snapshot, window, cx);
                     this.error = None;
                     this.status.clear();
                 }
@@ -428,7 +431,7 @@ impl Desktop {
                 this.busy = None;
                 match result {
                     Ok(Event::Snapshot(snapshot)) => {
-                        this.apply_snapshot(snapshot, window, cx);
+                        this.apply_snapshot(*snapshot, window, cx);
                         this.error = error;
                     }
                     Ok(_) => {
@@ -638,6 +641,55 @@ impl Desktop {
                                     this.refresh(window, cx);
                                 }
                                 Ok(_) => this.fail("Unexpected removal response", window, cx),
+                                Err(error) => this.fail(error.to_string(), window, cx),
+                            },
+                        );
+                    });
+                    true
+                })
+        });
+    }
+
+    pub(super) fn delete_orphan_profile(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy.is_some() {
+            return;
+        }
+        let app = cx.entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let app = app.clone();
+            alert
+                .title("Delete unused profile?")
+                .description(format!(
+                    "This permanently deletes profile {id} and its saves. This cannot be undone."
+                ))
+                .ok_text("Delete")
+                .ok_variant(gpui::component::button::ButtonVariant::Danger)
+                .cancel_text("Cancel")
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    let profile_id = id;
+                    app.update(cx, |this, cx| {
+                        this.work(
+                            "Deleting unused profile…",
+                            window,
+                            cx,
+                            Message::RemoveOrphanProfile { id: profile_id },
+                            move |this, result, window, cx| match result {
+                                Ok(Event::OrphanProfileRemoved { .. }) => {
+                                    this.status = format!("Deleted unused profile {profile_id}");
+                                    this.notify(
+                                        Notification::success(this.status.clone()),
+                                        window,
+                                        cx,
+                                    );
+                                    this.refresh(window, cx);
+                                }
+                                Ok(_) => this.fail("Unexpected profile response", window, cx),
                                 Err(error) => this.fail(error.to_string(), window, cx),
                             },
                         );

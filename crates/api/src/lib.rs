@@ -16,6 +16,6 @@ pub use gamemanager_core::{
 pub use message::{Event, Message};
 pub use model::{
     ComponentAction, ComponentSummary, Game, GameDraft, GameSummary, LaunchOutcome, LibrarySort,
-    LibraryView, PythonSummary, ScanCandidate, ScanEntry, ScanOptions, ScanRequest, ScanSelection,
-    Snapshot, ThemePreference, WinePrefixSummary, WineSummary,
+    LibraryView, OrphanProfile, PythonSummary, ScanCandidate, ScanEntry, ScanOptions, ScanRequest,
+    ScanSelection, Snapshot, ThemePreference, WinePrefixSummary, WineSummary,
 };

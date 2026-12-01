@@ -79,6 +79,8 @@ pub struct PythonSummary {
 pub struct Snapshot {
     pub games: Vec<GameSummary>,
     pub components: Vec<ComponentSummary>,
+    /// Profile directories not referenced by a current library game.
+    pub orphan_profiles: Vec<OrphanProfile>,
     /// Original default prefix for existing games.
     pub wine: WineSummary,
     /// Named prefixes available for assignment to UMU games.
@@ -87,6 +89,13 @@ pub struct Snapshot {
     pub preferences: Preferences,
     pub data_root: PathBuf,
     pub log_path: PathBuf,
+}
+
+/// A preserved profile with no current library record.
+#[derive(Clone, Debug)]
+pub struct OrphanProfile {
+    pub id: u64,
+    pub directory: PathBuf,
 }
 
 /// Shared-component status, including a non-fatal read error.
