@@ -21,6 +21,7 @@ use gamemanager_ui_components::{
 };
 
 use super::controls::{runner_icon, wine_prefix_name, wine_prefix_ready};
+use super::forms::EntryPick;
 use super::shell::Desktop;
 
 pub(super) fn editor_content(
@@ -257,7 +258,8 @@ fn section(title: &str, description: &str, body: impl IntoElement) -> AnyElement
         .into_any_element()
 }
 
-pub(super) enum BrowseKind {
+#[derive(Clone, Copy)]
+enum BrowseKind {
     Entry,
     Cover,
     Root,
@@ -288,14 +290,37 @@ fn path_field_form(
         };
     }
     let entity = view.clone();
-    let field = field.on_browse(move |_, window, cx| {
-        entity.update(cx, |this, cx| match browse {
-            BrowseKind::Entry => this.browse_entry(window, cx),
-            BrowseKind::Cover => this.browse_cover(window, cx),
-            BrowseKind::Root => this.browse_root(window, cx),
-            BrowseKind::Command => this.browse_command(window, cx),
-        });
-    });
+    let field = if matches!(browse, BrowseKind::Entry) {
+        let folder = view.clone();
+        field
+            .browse_action(
+                IconName::FileSearch,
+                "Choose game file",
+                move |_, window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.browse_entry(EntryPick::File, window, cx)
+                    });
+                },
+            )
+            .browse_action(
+                IconName::FolderSearch,
+                "Choose NW.js package folder",
+                move |_, window, cx| {
+                    folder.update(cx, |this, cx| {
+                        this.browse_entry(EntryPick::PackageDirectory, window, cx);
+                    });
+                },
+            )
+    } else {
+        field.on_browse(move |_, window, cx| {
+            entity.update(cx, |this, cx| match browse {
+                BrowseKind::Cover => this.browse_cover(window, cx),
+                BrowseKind::Root => this.browse_root(window, cx),
+                BrowseKind::Command => this.browse_command(window, cx),
+                BrowseKind::Entry => unreachable!("entry pickers use separate modes"),
+            });
+        })
+    };
     field_label(theme, label, optional, field)
 }
 

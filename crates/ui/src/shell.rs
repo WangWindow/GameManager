@@ -37,7 +37,7 @@ use gamemanager_ui_kit::assets::Assets;
 
 use super::controls::{blocked_reason, wine_prefix_name};
 use super::dialog::DialogBody;
-use super::forms::{EditorForm, ScanForm};
+use super::forms::{EditorForm, EntryPick, ScanForm};
 use super::library::library_page;
 use super::paths::{
     self, DATA_ROOT, LIBRARY_FILE, LOG_FILE, PROFILES, PYTHON_BIN, PYTHON_DIR, PathCache, RUNTIMES,
@@ -702,16 +702,16 @@ impl Desktop {
         );
     }
 
-    pub(super) fn browse_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn browse_entry(
+        &mut self,
+        mode: EntryPick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy.is_some() {
             return;
         }
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose game entry".into()),
-        });
+        let receiver = cx.prompt_for_paths(mode.prompt());
         self.busy = Some("Choosing entry…".into());
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {

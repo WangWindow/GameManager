@@ -22,6 +22,13 @@ pub enum RevealKind {
     File,
 }
 
+#[derive(Clone)]
+struct BrowseAction {
+    icon: IconName,
+    label: &'static str,
+    handler: crate::ClickHandler,
+}
+
 /// A path presented as a real text field so it can be read and selected.
 ///
 /// Read-only is the default because most paths are informational. Editable
@@ -35,7 +42,7 @@ pub struct PathField {
     readonly: bool,
     disabled: bool,
     reveal: Option<(PathBuf, RevealKind)>,
-    browse: Option<crate::ClickHandler>,
+    browse: Vec<BrowseAction>,
 }
 
 impl PathField {
@@ -46,7 +53,7 @@ impl PathField {
             readonly: true,
             disabled: false,
             reveal: None,
-            browse: None,
+            browse: Vec::new(),
         }
     }
 
@@ -83,13 +90,28 @@ impl PathField {
         self
     }
 
-    /// Add a folder-picker action, normally only on editable fields.
+    /// Add a generic picker action.
     #[must_use]
     pub fn on_browse(
-        mut self,
+        self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> Self {
-        self.browse = Some(Rc::new(handler));
+        self.browse_action(IconName::FolderSearch, "Browse…", handler)
+    }
+
+    /// Append a picker action with its own icon and accessible purpose.
+    #[must_use]
+    pub fn browse_action(
+        mut self,
+        icon: IconName,
+        label: &'static str,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> Self {
+        self.browse.push(BrowseAction {
+            icon,
+            label,
+            handler: Rc::new(handler),
+        });
         self
     }
 }
@@ -155,18 +177,19 @@ impl gpui::RenderOnce for PathField {
             .disabled(self.disabled)
             .aria_label(self.aria_label.clone());
 
-        if self.reveal.is_some() || self.browse.is_some() {
+        if self.reveal.is_some() || !self.browse.is_empty() {
             let mut actions = gpui::div().h_flex().items_center().gap(px(2.0));
-            if let Some(browse) = self.browse {
-                let label = self.aria_label.clone();
+            for (index, browse) in self.browse.into_iter().enumerate() {
                 actions = actions.child(
-                    AppButton::new(("path-browse", self.state.entity_id()))
-                        .icon(IconName::FolderSearch)
-                        .small()
-                        .disabled(self.disabled)
-                        .tooltip("Browse…")
-                        .aria_label(format!("Browse for {label}"))
-                        .on_click(move |event, window, cx| browse(event, window, cx)),
+                    AppButton::new(gpui::ElementId::Name(
+                        format!("path-browse-{}-{}", self.state.entity_id(), index).into(),
+                    ))
+                    .icon(browse.icon)
+                    .small()
+                    .disabled(self.disabled)
+                    .tooltip(browse.label)
+                    .aria_label(format!("{} ({})", browse.label, self.aria_label))
+                    .on_click(move |event, window, cx| (browse.handler)(event, window, cx)),
                 );
             }
             if let Some((path, kind)) = self.reveal {

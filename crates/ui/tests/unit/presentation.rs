@@ -1,6 +1,6 @@
 //! Private presentation checks kept inside the crate without widening visibility.
 
-use crate::forms::{argument_lines, path_field};
+use crate::forms::{EntryPick, argument_lines, path_field};
 use crate::library::columns;
 use std::path::PathBuf;
 
@@ -34,4 +34,17 @@ fn grid_never_produces_a_single_or_unbounded_column() {
     assert_eq!(columns(320.0, false), 2);
     assert_eq!(columns(1240.0, false), 7);
     assert!(columns(700.0, true) >= columns(700.0, false));
+}
+
+#[test]
+fn entry_pickers_request_one_mode_at_a_time() {
+    let file = EntryPick::File.prompt();
+    assert!(file.files);
+    assert!(!file.directories);
+    assert!(!file.multiple);
+
+    let folder = EntryPick::PackageDirectory.prompt();
+    assert!(!folder.files);
+    assert!(folder.directories);
+    assert!(!folder.multiple);
 }

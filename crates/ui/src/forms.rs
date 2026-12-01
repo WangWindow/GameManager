@@ -3,9 +3,31 @@
 use std::path::PathBuf;
 
 use gamemanager_ui_kit::backend::component::input::{InputState, TextareaState};
-use gamemanager_ui_kit::backend::{AppContext as _, Entity};
+use gamemanager_ui_kit::backend::{AppContext as _, Entity, PathPromptOptions};
 
 use gamemanager_api::{GameDraft, GameSummary, RunnerKind, ScanCandidate, ScanOptions};
+
+/// Wayland's file chooser exposes file and directory selection as separate modes.
+#[derive(Clone, Copy)]
+pub(super) enum EntryPick {
+    File,
+    PackageDirectory,
+}
+
+impl EntryPick {
+    pub(super) fn prompt(self) -> PathPromptOptions {
+        let files = matches!(self, Self::File);
+        PathPromptOptions {
+            files,
+            directories: !files,
+            multiple: false,
+            prompt: Some(match self {
+                Self::File => "Choose game file".into(),
+                Self::PackageDirectory => "Choose package folder".into(),
+            }),
+        }
+    }
+}
 
 /// One editable game record. Fields stay as text until the application validates.
 pub(super) struct EditorForm {
