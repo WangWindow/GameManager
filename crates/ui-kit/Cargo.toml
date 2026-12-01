@@ -1,0 +1,16 @@
+[package]
+name = "gamemanager-ui-kit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui-kit = { workspace = true, default-features = false, features = [
+    "component",
+    "assets",
+] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# Unify the upstream asset bundle's feature so debug binaries are portable too.
+rust-embed = { workspace = true, features = ["debug-embed"] }

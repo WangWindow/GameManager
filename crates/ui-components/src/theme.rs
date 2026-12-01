@@ -1,0 +1,291 @@
+//! Binds a widget style and a color palette to project and native controls.
+
+use gamemanager_ui_kit::backend as gpui;
+use gamemanager_ui_kit::backend::component::{Theme as KitTheme, ThemeMode};
+use gamemanager_ui_kit::backend::{App, Global, Hsla, Pixels, px};
+
+use gamemanager_ui_theme::{Color, Palette, Theme};
+
+use crate::style::{DesignTokens, Radius, Spacing, Style, TypeScale};
+
+/// Convert a project sRGB token into GPUI's HSLA color.
+pub trait ColorExt {
+    fn hsla(self) -> Hsla;
+}
+
+impl ColorExt for Color {
+    fn hsla(self) -> Hsla {
+        gpui::rgba(self.value()).into()
+    }
+}
+
+/// The GPUI global for the resolved project tokens.
+#[derive(Clone, Copy, Debug)]
+pub struct UiTheme {
+    pub style: Style,
+    pub color: Palette,
+    pub radius: Radius,
+    pub space: Spacing,
+    pub text: TypeScale,
+    pub control_height: Pixels,
+    pub card_shadow: bool,
+}
+
+impl Global for UiTheme {}
+
+impl UiTheme {
+    /// Resolves independent widget style and color choices.
+    #[must_use]
+    pub fn new(style: Style, theme: Theme) -> Self {
+        let tokens = DesignTokens::for_style(style);
+        Self {
+            style,
+            color: theme.palette(),
+            radius: tokens.radius,
+            space: tokens.space,
+            text: tokens.text,
+            control_height: px(tokens.control_height),
+            card_shadow: tokens.card_shadow,
+        }
+    }
+}
+
+/// Returns the active resolved theme. Call [`install`] before opening a window.
+#[must_use]
+pub fn active(cx: &App) -> &UiTheme {
+    cx.global::<UiTheme>()
+}
+
+/// Installs a widget style and color palette and projects both onto GPUI Kit.
+pub fn install(cx: &mut App, style: Style, theme: Theme) {
+    install_configuration(cx, UiTheme::new(style, theme));
+}
+
+/// Installs resolved tokens, including app-wide overrides to either axis.
+pub fn install_configuration(cx: &mut App, theme: UiTheme) {
+    cx.set_global(theme);
+
+    KitTheme::change(
+        if theme.color.appearance.is_dark() {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
+    KitTheme::update(cx, |kit| project_onto_kit(kit, theme));
+}
+
+fn project_onto_kit(kit: &mut KitTheme, theme: UiTheme) {
+    let palette = theme.color;
+    let colors = &mut kit.colors;
+    let c = |color: Color| color.hsla();
+
+    colors.background = c(palette.canvas);
+    colors.foreground = c(palette.text);
+    colors.border = c(palette.border);
+    colors.input = c(palette.field_border);
+    colors.ring = c(palette.focus_ring);
+    colors.caret = c(palette.accent);
+    kit.transparent = c(palette.canvas).alpha(0.0);
+
+    colors.muted = c(palette.surface_alt);
+    colors.muted_foreground = c(palette.text_tertiary);
+    colors.selection = c(palette.selection);
+    colors.overlay = c(palette.overlay);
+    colors.window_border = c(palette.border_strong);
+    colors.drag_border = c(palette.accent);
+    colors.drop_target = c(palette.accent_soft);
+
+    colors.group_box = c(palette.surface);
+    colors.group_box_foreground = c(palette.text);
+    colors.accordion = c(palette.surface);
+    colors.popover = c(palette.surface_raised);
+    colors.popover_foreground = c(palette.text);
+
+    colors.primary = c(palette.accent);
+    colors.primary_hover = c(palette.accent_hover);
+    colors.primary_active = c(palette.accent_pressed);
+    colors.primary_foreground = c(palette.on_accent);
+    colors.accent = c(palette.surface_hover);
+    colors.accent_foreground = c(palette.text);
+
+    colors.secondary = c(palette.surface_hover);
+    colors.secondary_hover = c(palette.surface_pressed);
+    colors.secondary_active = c(palette.surface_pressed);
+    colors.secondary_foreground = c(palette.text);
+
+    colors.button = c(palette.surface_hover);
+    colors.button_hover = c(palette.surface_pressed);
+    colors.button_active = c(palette.surface_pressed);
+    colors.button_foreground = c(palette.text);
+
+    let (primary, hover, pressed, on_primary) = if theme.style == Style::GitHub {
+        (
+            palette.success,
+            palette.success_hover,
+            palette.success_pressed,
+            palette.on_success,
+        )
+    } else {
+        (
+            palette.accent,
+            palette.accent_hover,
+            palette.accent_pressed,
+            palette.on_accent,
+        )
+    };
+    colors.button_primary = c(primary);
+    colors.button_primary_hover = c(hover);
+    colors.button_primary_active = c(pressed);
+    colors.button_primary_foreground = c(on_primary);
+
+    colors.button_secondary = c(palette.surface_hover);
+    colors.button_secondary_hover = c(palette.surface_pressed);
+    colors.button_secondary_active = c(palette.surface_pressed);
+    colors.button_secondary_foreground = c(palette.text);
+
+    colors.danger = c(palette.danger);
+    colors.danger_hover = c(palette.danger_hover);
+    colors.danger_active = c(palette.danger_pressed);
+    colors.danger_foreground = c(palette.on_danger);
+    colors.button_danger = c(palette.danger);
+    colors.button_danger_hover = c(palette.danger_hover);
+    colors.button_danger_active = c(palette.danger_pressed);
+    colors.button_danger_foreground = c(palette.on_danger);
+
+    colors.success = c(palette.success);
+    colors.success_hover = c(palette.success_hover);
+    colors.success_active = c(palette.success_pressed);
+    colors.success_foreground = c(palette.on_success);
+    colors.button_success = c(palette.success);
+    colors.button_success_hover = c(palette.success_hover);
+    colors.button_success_active = c(palette.success_pressed);
+    colors.button_success_foreground = c(palette.on_success);
+
+    colors.warning = c(palette.warning);
+    colors.warning_hover = c(palette.warning_hover);
+    colors.warning_active = c(palette.warning_pressed);
+    colors.warning_foreground = c(palette.on_warning);
+    colors.button_warning = c(palette.warning);
+    colors.button_warning_hover = c(palette.warning_hover);
+    colors.button_warning_active = c(palette.warning_pressed);
+    colors.button_warning_foreground = c(palette.on_warning);
+
+    colors.info = c(palette.info);
+    colors.info_hover = c(palette.info_hover);
+    colors.info_active = c(palette.info);
+    colors.info_foreground = c(palette.on_info);
+    colors.button_info = c(palette.info);
+    colors.button_info_hover = c(palette.info_hover);
+    colors.button_info_active = c(palette.info);
+    colors.button_info_foreground = c(palette.on_info);
+
+    colors.sidebar = c(palette.sidebar);
+    colors.sidebar_foreground = c(palette.text_secondary);
+    colors.sidebar_border = c(palette.border_subtle);
+    colors.sidebar_accent = c(palette.sidebar_active);
+    colors.sidebar_accent_foreground = c(palette.text);
+    colors.sidebar_primary = c(palette.accent);
+    colors.sidebar_primary_foreground = c(palette.on_accent);
+
+    colors.title_bar = c(palette.title_bar);
+    colors.title_bar_border = c(palette.border_subtle);
+    colors.status_bar = c(palette.status_bar);
+    colors.status_bar_border = c(palette.border_subtle);
+
+    colors.list = c(palette.canvas);
+    colors.list_hover = c(palette.surface_hover);
+    colors.list_active = c(palette.accent_soft);
+    colors.list_active_border = c(palette.accent);
+    colors.list_even = c(palette.surface);
+    colors.list_head = c(palette.surface);
+    colors.list_highlight_foreground = c(palette.accent);
+    colors.table = c(palette.canvas);
+    colors.table_hover = c(palette.surface_hover);
+    colors.table_active = c(palette.accent_soft);
+    colors.table_active_border = c(palette.accent);
+    colors.table_even = c(palette.surface);
+    colors.table_head = c(palette.surface);
+    colors.table_head_foreground = c(palette.text_secondary);
+    colors.table_row_border = c(palette.border_subtle);
+    colors.table_foot = c(palette.surface);
+    colors.table_foot_foreground = c(palette.text_secondary);
+
+    colors.tab = c(palette.canvas);
+    colors.tab_foreground = c(palette.text_secondary);
+    colors.tab_active = c(palette.surface);
+    colors.tab_active_foreground = c(palette.text);
+    colors.tab_bar = c(palette.canvas_alt);
+    colors.tab_bar_segmented = c(palette.surface_hover);
+
+    colors.scrollbar = c(palette.canvas).alpha(0.0);
+    colors.scrollbar_thumb = c(palette.border_strong).alpha(0.7);
+    colors.scrollbar_thumb_hover = c(palette.border_strong);
+
+    colors.skeleton = c(palette.surface_hover);
+    colors.switch = c(palette.field_border);
+    colors.switch_thumb = c(palette.text);
+    colors.slider_bar = c(palette.accent);
+    colors.slider_thumb = c(palette.on_accent);
+    colors.progress_bar = c(palette.accent);
+
+    colors.link = c(palette.accent_text);
+    colors.link_hover = c(palette.accent_hover);
+    colors.link_active = c(palette.accent_pressed);
+    colors.description_list_label = c(palette.surface);
+    colors.description_list_label_foreground = c(palette.text_secondary);
+
+    colors.chart_1 = c(palette.accent);
+    colors.chart_2 = c(palette.info);
+    colors.chart_3 = c(palette.success);
+    colors.chart_4 = c(palette.warning);
+    colors.chart_5 = c(palette.danger);
+    colors.chart_bullish = c(palette.success);
+    colors.chart_bearish = c(palette.danger);
+    colors.chart_grid = c(palette.border_subtle);
+
+    kit.radius = px(theme.radius.control);
+    kit.radius_lg = px(theme.radius.card);
+    kit.window_radius = px(0.0);
+    kit.shadow = theme.style != Style::Fluent;
+    kit.focus_ring = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_conversion_preserves_srgb_components() {
+        let color = Color::rgb(0x0f6cbd);
+        let hsla = color.hsla();
+        let rgb = hsla.to_rgb();
+        assert!((rgb.r * 255.0 - 15.0).abs() < 1.0);
+        assert!((rgb.g * 255.0 - 108.0).abs() < 1.0);
+        assert!((rgb.b * 255.0 - 189.0).abs() < 1.0);
+        assert!((rgb.a - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn widget_style_and_color_theme_resolve_independently() {
+        let fluent = UiTheme::new(Style::Fluent, Theme::NeutralDark);
+        let shadcn = UiTheme::new(Style::ShadcnBase, Theme::NeutralDark);
+        assert_eq!(fluent.color, shadcn.color);
+        assert_ne!(fluent.radius.card, shadcn.radius.card);
+        let github_light = UiTheme::new(Style::ShadcnBase, Theme::GitHubLight);
+        assert_eq!(shadcn.radius, github_light.radius);
+        assert_ne!(shadcn.color.canvas, github_light.color.canvas);
+    }
+
+    #[test]
+    fn github_binds_primary_button_to_success_without_recoloring_the_palette() {
+        let theme = UiTheme::new(Style::GitHub, Theme::NeutralDark);
+        let mut native = KitTheme::default();
+        project_onto_kit(&mut native, theme);
+        assert_eq!(native.colors.button_primary, theme.color.success.hsla());
+        assert_eq!(native.colors.primary, theme.color.accent.hsla());
+        assert_eq!(native.colors.background, theme.color.canvas.hsla());
+    }
+}

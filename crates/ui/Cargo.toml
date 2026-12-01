@@ -1,0 +1,12 @@
+[package]
+name = "gamemanager-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gamemanager-api = { workspace = true }
+gamemanager-ui-components = { workspace = true }
+gamemanager-ui-kit = { workspace = true }
+smol = { workspace = true }

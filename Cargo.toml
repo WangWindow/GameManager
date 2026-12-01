@@ -7,6 +7,10 @@ members = [
     "crates/plugin",
     "crates/api",
     "crates/app",
+    "crates/ui",
+    "crates/ui-components",
+    "crates/ui-kit",
+    "crates/ui-theme",
 ]
 resolver = "3"
 
