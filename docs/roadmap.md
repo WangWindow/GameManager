@@ -13,12 +13,14 @@ Status values: done, next, todo, decision, blocked.
 - next A1: manually verify the desktop recovery flow on Wayland. Move a game
   entry, open recovery, choose the new entry, save, retry. Game ID, arguments,
   and profile save data must be unchanged.
-- todo A2: verify deletion is refused while a recorded process uses the
-  profile, then allowed after it exits. Copy must not claim detached processes
-  were checked.
-- todo A3: serialize process spawning in `crates/plugin/tests/launch_tests.rs`
-  through the existing spawn hook. Default-parallel runs must pass 10 times.
-- decision A4: push the two local commits. Requires explicit user approval.
+- done A2: deletion is refused while a recorded process uses the profile and
+  allowed after exit. UI copy says only GameManager-started processes are
+  checked. Evidence: focused `tests/workflows.rs` run and static copy review.
+- done A3: fixture spawns are serialized through the existing spawn hook;
+  startup observation remains parallel. Default-parallel launch tests passed
+  10/10 runs (`2025c52`).
+- decision A4: push the local roadmap and test commits. Requires explicit user
+  approval; adjust this text if the local set changes.
 
 ## Phase 2 — scan and dialogs
 
@@ -141,3 +143,12 @@ results cannot be imported; only selected entries are imported.
 
 - `oracle` session audits this file at each phase gate. It reports pass/block,
   missing IDs, acceptance evidence, and plan drift. It does not edit code.
+
+## Gate A status
+
+- A1: pending manual Wayland verification on the current HEAD. Provide the
+  environment, isolated data root, screenshots of the failure card and editor,
+  and before/after TOML plus save hash.
+- A2: done (static copy plus focused workflow test).
+- A3: done (10/10 default-parallel runs, `2025c52`).
+- A4: pending explicit push approval.
