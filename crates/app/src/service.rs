@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use gamemanager_api::{
     ApiError, ComponentAction, ComponentSummary, Context, Event, GameDraft, GameSummary,
-    LaunchExit, LaunchOutcome, Message, OperationProgress, ProfileSummary, PythonSummary,
-    ScanCandidate, ScanEntry, ScanRequest, ScanSelection, Snapshot, WinePrefixSummary, WineSummary,
+    LaunchError, LaunchExitCallback, LaunchReport, Message, OperationProgress, ProfileSummary,
+    PythonSummary, ScanCandidate, ScanEntry, ScanRequest, ScanSelection, Snapshot,
+    WinePrefixSummary, WineSummary,
 };
 use gamemanager_config::{DEFINITIONS, Paths};
 use gamemanager_core::{
@@ -14,13 +15,12 @@ use gamemanager_core::{
 };
 use gamemanager_log as logging;
 use gamemanager_plugin::{self as plugin, Registry};
-use gamemanager_sandbox::LaunchContext;
 
 use crate::covers;
 use crate::library::Library;
 use crate::scan;
 
-type ExitCallback = Box<dyn FnOnce(Result<LaunchExit, ApiError>) + Send>;
+mod launch;
 
 /// One application instance shared by the CLI and the desktop UI.
 #[derive(Clone, Debug)]
@@ -189,62 +189,6 @@ impl Service {
         Ok(id)
     }
 
-    fn launch(&self, id: u64) -> Result<Event, ApiError> {
-        self.launch_monitored(id, None)
-    }
-
-    fn launch_monitored(&self, id: u64, on_exit: Option<ExitCallback>) -> Result<Event, ApiError> {
-        let game = self
-            .library
-            .list()?
-            .into_iter()
-            .find(|game| game.id == id)
-            .ok_or_else(|| ApiError::new(format!("game {id} not found")))?;
-        let preferences = self.library.preferences()?;
-        let mut context = LaunchContext::new(
-            self.library.root().to_path_buf(),
-            self.library.profile(id),
-            preferences.record_logs,
-        );
-        if game.target.kind() == RunnerKind::Umu {
-            context = context.with_wine_prefix(plugin::wine_prefix_path(
-                self.root(),
-                game.wine_prefix.as_deref(),
-            )?);
-        }
-        logging::info!(
-            "launch id={} title={:?} runner={:?} profile={}",
-            game.id,
-            game.title,
-            game.target.kind(),
-            context.profile.display()
-        );
-        let outcome = match on_exit {
-            Some(on_exit) => self.runners.launch_with_exit(
-                &game,
-                &context,
-                Box::new(move |exit| {
-                    on_exit(
-                        exit.map(|exit| LaunchExit {
-                            success: exit.success,
-                            status: exit.status,
-                        })
-                        .map_err(ApiError::from),
-                    );
-                }),
-            )?,
-            None => self.runners.launch(&game, &context)?,
-        };
-        logging::debug!("launch returned {:?}", outcome);
-        Ok(Event::Launched {
-            title: game.title,
-            outcome: match outcome {
-                gamemanager_sandbox::LaunchOutcome::Started => LaunchOutcome::Started,
-                gamemanager_sandbox::LaunchOutcome::HandedOff => LaunchOutcome::HandedOff,
-            },
-        })
-    }
-
     fn scan(&self, request: ScanRequest) -> Result<Event, ApiError> {
         logging::info!(
             "scan directory={} depth={} preferred={:?}",
@@ -376,12 +320,15 @@ impl Context for Service {
         self.dispatch_with_progress(message, &mut |_| {})
     }
 
-    fn launch_with_exit(&self, id: u64, on_exit: ExitCallback) -> Result<Event, ApiError> {
-        let kind = Message::Launch { id }.kind();
-        logging::debug!("request {kind}");
-        let result = self.launch_monitored(id, Some(on_exit));
+    fn launch(
+        &self,
+        id: u64,
+        on_exit: Option<LaunchExitCallback>,
+    ) -> Result<LaunchReport, LaunchError> {
+        logging::debug!("request Launch");
+        let result = self.launch_game(id, on_exit);
         if let Err(error) = &result {
-            logging::error!("{kind} failed: {error}");
+            logging::error!("Launch failed: {error}");
         }
         result
     }
@@ -404,13 +351,15 @@ impl Context for Service {
                 logging::info!("removed game id={id}");
                 Ok(Event::GameRemoved { id })
             }
-            Message::RemoveOrphanProfile { id } => {
-                self.library.remove_orphan_profile(id)?;
-                logging::info!("removed unused profile id={id}");
-                Ok(Event::OrphanProfileRemoved { id })
-            }
+            Message::RemoveOrphanProfile { id } => self
+                .library
+                .remove_orphan_profile(id)
+                .map(|()| {
+                    logging::info!("removed unlinked profile id={id}");
+                    Event::OrphanProfileRemoved { id }
+                })
+                .map_err(ApiError::from),
             Message::ListProfiles => self.list_profiles(),
-            Message::Launch { id } => self.launch(id),
             Message::Scan(request) => self.scan(request),
             Message::Import(selections) => self
                 .import(selections)

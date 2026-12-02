@@ -49,12 +49,3 @@ impl LaunchContext {
         self.profile.join("launch.log")
     }
 }
-
-/// Startup result, not a running-process monitor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LaunchOutcome {
-    /// A directly launched native or NW.js process started.
-    Started,
-    /// A wrapper started; this is not proof that its eventual game is running.
-    HandedOff,
-}

@@ -11,7 +11,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use gamemanager_core::{Game, LaunchTarget, NwjsEntry};
-use gamemanager_plugin::{Registry, wine_ready};
+use gamemanager_plugin::{LaunchOutcome, Registry, wine_ready};
 use gamemanager_sandbox::LaunchContext;
 
 fn script(root: &Path, id: u64, source: &str) -> Game {
@@ -284,7 +284,7 @@ fn umu_launch_uses_the_supplied_context_prefix_without_fallback() {
 }
 
 #[test]
-fn early_failure_is_actionable_and_records_both_streams() {
+fn early_failure_identifies_the_program_and_records_both_streams() {
     let temp = tempfile::tempdir().unwrap();
     let game = script(
         temp.path(),
@@ -296,8 +296,6 @@ fn early_failure_is_actionable_and_records_both_streams() {
     let message = error.to_string();
     assert!(message.contains("exit code 7"), "{message}");
     assert!(message.contains("game-1.sh"), "{message}");
-    assert!(message.contains("launch.log"), "{message}");
-    assert!(message.contains("Show launch log"), "{message}");
 
     let log = fs::read_to_string(context.log()).unwrap();
     let prepared = log.find("[gamemanager] launch prepared").expect(&log);
@@ -342,26 +340,26 @@ fn launch_records_stay_in_each_game_profile() {
 }
 
 #[test]
-fn recording_disabled_returns_an_actionable_error_without_a_log() {
+fn recording_disabled_reports_the_exit_without_creating_a_log() {
     let temp = tempfile::tempdir().unwrap();
     let game = script(temp.path(), 1, "#!/bin/sh\nprintf 'discarded\\n'\nexit 5\n");
     let context = recording_context(temp.path(), 1, false);
     let error = Registry::new().launch(&game, &context).unwrap_err();
     let message = error.to_string();
     assert!(message.contains("exit code 5"), "{message}");
-    assert!(message.contains("Record launch output"), "{message}");
-    assert!(message.contains("Settings > General"), "{message}");
     assert!(!context.log().exists(), "{:?}", context.log());
 }
 
 #[test]
-fn clean_immediate_exit_is_accepted() {
+fn clean_immediate_exit_is_reported_as_exited() {
     let temp = tempfile::tempdir().unwrap();
     let game = script(temp.path(), 1, "#!/bin/sh\nexit 0\n");
     let context = context(temp.path(), 1);
     assert_eq!(
         Registry::new().launch(&game, &context).unwrap(),
-        gamemanager_sandbox::LaunchOutcome::Started
+        LaunchOutcome::Exited {
+            status: "exit code 0".into()
+        }
     );
     let log = fs::read_to_string(context.log()).unwrap();
     assert!(
@@ -369,6 +367,70 @@ fn clean_immediate_exit_is_accepted() {
         "{log}"
     );
     assert!(!log.contains("startup is not confirmed"), "{log}");
+}
+
+#[test]
+fn wrapper_clean_immediate_exit_is_reported_as_exited() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("input");
+    fs::write(&input, "launcher input").unwrap();
+    let mut game = native(temp.path(), 1);
+    game.target = LaunchTarget::External {
+        program: "/bin/true".into(),
+        input,
+    };
+    let context = context(temp.path(), 1);
+    assert_eq!(
+        Registry::new().launch(&game, &context).unwrap(),
+        LaunchOutcome::Exited {
+            status: "exit code 0".into()
+        }
+    );
+}
+
+#[test]
+fn umu_wrapper_is_handed_off_while_the_launcher_runs() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let umu = data.join("runtimes/umu");
+    fs::create_dir_all(&umu).unwrap();
+    fs::write(umu.join("umu-run"), "fixture").unwrap();
+    fs::write(umu.join("version"), "1.4.4").unwrap();
+    let marker = temp.path().join("release");
+    let python = gamemanager_config::python_path(&data);
+    fs::create_dir_all(python.parent().unwrap()).unwrap();
+    let source = format!(
+        "#!/bin/sh\ni=0\nwhile [ ! -e '{}' ] && [ \"$i\" -lt 200 ]; do\n  sleep 0.05\n  i=$((i+1))\ndone\nexit 0\n",
+        marker.display()
+    );
+    fs::write(&python, source).unwrap();
+    fs::set_permissions(&python, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let prefix = data.join("runtimes/umu/wine");
+    fs::create_dir_all(prefix.join("drive_c")).unwrap();
+    fs::write(prefix.join("system.reg"), "prefix").unwrap();
+
+    let executable = temp.path().join("Game.exe");
+    let mut bytes = vec![0; 68];
+    bytes[..2].copy_from_slice(b"MZ");
+    bytes[60..64].copy_from_slice(&64_u32.to_le_bytes());
+    bytes[64..].copy_from_slice(b"PE\0\0");
+    fs::write(&executable, bytes).unwrap();
+    let mut game = native(temp.path(), 1);
+    game.target = LaunchTarget::Umu {
+        program: executable,
+    };
+    let context = context(temp.path(), 1);
+
+    let outcome = Registry::new().launch(&game, &context).unwrap();
+    assert_eq!(outcome, LaunchOutcome::HandedOff);
+    let log = fs::read_to_string(context.log()).unwrap();
+    assert!(log.contains("startup observation complete pid="), "{log}");
+    assert!(log.contains("startup is not confirmed"), "{log}");
+
+    fs::write(&marker, "").unwrap();
+    let log = wait_for_log(&context.log(), "process exited pid=");
+    assert!(log.contains("status=exit code 0"), "{log}");
 }
 
 #[test]
@@ -390,7 +452,7 @@ fn surviving_wrapper_is_handed_off_after_a_bounded_wait() {
     let started = Instant::now();
     let outcome = Registry::new().launch(&game, &context).unwrap();
     let elapsed = started.elapsed();
-    assert_eq!(outcome, gamemanager_sandbox::LaunchOutcome::HandedOff);
+    assert_eq!(outcome, LaunchOutcome::HandedOff);
     assert!(elapsed >= Duration::from_millis(900), "{elapsed:?}");
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 
@@ -420,7 +482,7 @@ fn reaper_records_a_later_nonzero_exit_with_path_and_status() {
 
     let started = Instant::now();
     let outcome = Registry::new().launch(&game, &context).unwrap();
-    assert_eq!(outcome, gamemanager_sandbox::LaunchOutcome::Started);
+    assert_eq!(outcome, LaunchOutcome::Started);
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "{:?}",
@@ -454,7 +516,12 @@ fn clean_immediate_exit_completes_before_launch_returns() {
             }),
         )
         .unwrap();
-    assert_eq!(outcome, gamemanager_sandbox::LaunchOutcome::Started);
+    assert_eq!(
+        outcome,
+        LaunchOutcome::Exited {
+            status: "exit code 0".into()
+        }
+    );
     let exit = receive
         .recv_timeout(Duration::from_secs(1))
         .unwrap()
@@ -507,7 +574,7 @@ fn background_failure_completes_once_after_the_log() {
             }),
         )
         .unwrap();
-    assert_eq!(outcome, gamemanager_sandbox::LaunchOutcome::Started);
+    assert_eq!(outcome, LaunchOutcome::Started);
     assert!(receive.try_recv().is_err());
 
     fs::write(&marker, "").unwrap();

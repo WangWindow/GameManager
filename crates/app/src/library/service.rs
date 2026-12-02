@@ -10,7 +10,7 @@ use gamemanager_config::{Paths, Preferences};
 
 use gamemanager_core::{Game, NewGame, invalid};
 
-use super::store;
+use super::{profile_use::ProfileUse, store};
 
 /// A lazily opened library rooted at an absolute application-data directory.
 #[derive(Clone, Debug)]
@@ -52,6 +52,28 @@ impl Library {
     /// Returns an error if the snapshot is invalid or unreadable.
     pub fn preferences(&self) -> io::Result<Preferences> {
         Ok(store::load(&self.paths)?.preferences)
+    }
+
+    pub(crate) fn game_and_preferences(&self, id: u64) -> io::Result<(Game, Preferences)> {
+        let snapshot = store::load(&self.paths)?;
+        let game = snapshot
+            .games
+            .into_iter()
+            .find(|game| game.id == id)
+            .ok_or_else(|| not_found(id))?;
+        Ok((game, snapshot.preferences))
+    }
+
+    pub(crate) fn check_profile_for_launch(&self, id: u64) -> io::Result<()> {
+        for directory in [self.paths.profiles(), self.profile(id)] {
+            match fs::symlink_metadata(directory) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => return Err(invalid("the profile path must be a real directory")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     /// Stores preferences under the same lock as game mutations.
@@ -225,11 +247,10 @@ impl Library {
         }
     }
 
-    /// Deletes an unused numeric profile directory under the library lock.
+    /// Deletes an unlinked numeric profile under both library and profile locks.
     ///
-    /// Active profiles, symbolic links, and non-directories are rejected. A
-    /// symlinked or non-directory `profiles` root is rejected before any removal,
-    /// rather than following the root link during deletion.
+    /// Rejects profiles linked to games, known running processes, and symbolic
+    /// links or non-directories at the profile path or its parent.
     ///
     /// # Errors
     ///
@@ -240,6 +261,7 @@ impl Library {
         if id == 0 {
             return Err(not_found(id));
         }
+        let profile_use = ProfileUse::lock(self.root())?;
         store::mutate(&self.paths, |snapshot| {
             if snapshot.games.iter().any(|game| game.id == id) {
                 return Err(invalid("profile belongs to a current game"));
@@ -260,6 +282,7 @@ impl Library {
             let path = self.paths.profile(id);
             match fs::symlink_metadata(&path) {
                 Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                    profile_use.check_deletion(&path)?;
                     fs::remove_dir_all(path)?;
                 }
                 Ok(_) => {

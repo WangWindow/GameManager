@@ -403,7 +403,7 @@ fn profiles_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEl
                 theme,
                 IconName::FolderLock,
                 "No profiles yet",
-                "Game profiles, including unused save folders, will appear here.",
+                "Game profiles, including folders left after removal, will appear here.",
                 Some(
                     reload_profiles_button(app, view, "profiles-reload-empty", "Reload")
                         .into_any_element(),
@@ -428,7 +428,7 @@ fn profiles_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEl
     let unused_total = unused.len();
     let mut active_rows = Vec::new();
     if active.is_empty() {
-        active_rows.push(profile_empty_row(theme, "No profiles are in use."));
+        active_rows.push(profile_empty_row(theme, "No profiles are linked to games."));
     } else {
         for profile in active {
             active_rows.push(profile_row(app, view, theme, profile));
@@ -438,7 +438,7 @@ fn profiles_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEl
     if unused.is_empty() {
         unused_rows.push(profile_empty_row(
             theme,
-            "No unused profiles. Removing a game leaves its profile here.",
+            "No unlinked profiles. Removing a game leaves its profile here.",
         ));
     } else {
         for profile in unused {
@@ -452,30 +452,30 @@ fn profiles_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEl
         .w_full()
         .items_center()
         .gap(px(6.0))
-        .child(badge(theme, Tone::Accent, format!("{active_total} in use")))
+        .child(badge(theme, Tone::Accent, format!("{active_total} linked")))
         .child(badge(
             theme,
             Tone::Warning,
-            format!("{unused_total} unused"),
+            format!("{unused_total} unlinked"),
         ));
     if app.profiles.pending {
         summary = summary.child(hint(theme, "Updating sizes…"));
     }
     page = page.child(summary).child(group(
         theme,
-        format!("In use · {active_total}"),
+        format!("Linked to games · {active_total}"),
         active_rows,
     ));
     if unused_total > 0 {
         page = page.child(info_callout(
             theme,
             Tone::Warning,
-            "Unused profiles are left behind after a game is removed. Deleting one permanently removes its saves and cannot be undone.",
+            "An unlinked profile can still be used by a running game. Close the game before deleting it. Deletion permanently removes its saves.",
         ));
     }
     page.child(group(
         theme,
-        format!("Unused · {unused_total}"),
+        format!("Not linked to a game · {unused_total}"),
         unused_rows,
     ))
     .into_any_element()
@@ -488,7 +488,9 @@ fn profiles_header(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> An
         action = action.child(Spinner::new().small().color(theme.color.accent.hsla()));
     }
     SectionHeader::new("Profiles")
-        .description("Saved game data for active and unused profiles. Close running games before deleting anything.")
+        .description(
+            "Per-game data folders. A folder can remain after its library entry is removed.",
+        )
         .action(action.child(reload))
         .into_any_element()
 }
@@ -582,7 +584,7 @@ fn profile_row(
         .child(badge(
             theme,
             if active { Tone::Accent } else { Tone::Warning },
-            if active { "In use" } else { "Unused" },
+            if active { "Linked" } else { "Unlinked" },
         ))
         .child(hint(theme, format!("Profile {}", profile.id)));
     if !profile.exists {
@@ -609,8 +611,8 @@ fn profile_row(
             .icon(IconName::Trash)
             .small()
             .danger()
-            .tooltip("Delete this unused profile and its saves")
-            .aria_label(format!("Delete unused profile {id}"))
+            .tooltip("Delete this unlinked profile and its saves")
+            .aria_label(format!("Delete profile {id}"))
             .disabled(app.busy() || app.profiles.pending || !profile.exists)
             .on_click(move |_, window, cx| {
                 delete_entity.update(cx, |this, cx| {

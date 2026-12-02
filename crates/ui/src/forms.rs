@@ -32,6 +32,12 @@ impl EntryPick {
     }
 }
 
+/// A moved or missing entry that should be resolved in the game editor.
+#[derive(Clone, Debug)]
+pub(super) struct EditorRecovery {
+    pub(super) missing_entry: PathBuf,
+}
+
 /// One editable game record. Fields stay as text until the application validates.
 pub(super) struct EditorForm {
     pub(super) id: Option<u64>,
@@ -46,6 +52,7 @@ pub(super) struct EditorForm {
     pub(super) wine_prefix: Option<String>,
     pub(super) profile: Option<PathBuf>,
     pub(super) profile_field: Option<Entity<InputState>>,
+    pub(super) recovery: Option<EditorRecovery>,
 }
 
 /// A one-line draft for a new exclusion rule and its inline error.
@@ -96,6 +103,7 @@ pub(super) struct ScanForm {
 impl EditorForm {
     pub(super) fn new(
         game: Option<&GameSummary>,
+        recovery: Option<EditorRecovery>,
         window: &mut gamemanager_ui_kit::backend::Window,
         cx: &mut gamemanager_ui_kit::backend::App,
     ) -> Self {
@@ -160,6 +168,7 @@ impl EditorForm {
             wine_prefix: game.and_then(|game| game.wine_prefix.clone()),
             profile,
             profile_field,
+            recovery,
         }
     }
 

@@ -17,4 +17,4 @@ pub use gamemanager_plugin_umu::{
     prefix_ready, prepare_wine, prepare_wine_prefix, start_wine_tool, wine_list, wine_prefix,
     wine_prefix_path, wine_ready,
 };
-pub use runner::{ExitReport, Registry, Runner};
+pub use runner::{ExitReport, LaunchOutcome, Registry, Runner};

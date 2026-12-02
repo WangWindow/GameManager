@@ -94,7 +94,11 @@ fn native_import_list_launch_and_remove_preserve_game_and_legacy_data() {
             .status
             .success()
     );
-    success(&command(&data).args(["launch", &id]).output().unwrap());
+    let launch = command(&data).args(["launch", &id]).output().unwrap();
+    success(&launch);
+    assert!(
+        String::from_utf8_lossy(&launch.stdout).contains("exited during startup (exit code 0)")
+    );
     assert_eq!(
         await_text(&temp.path().join("result")).trim(),
         root(&data)
@@ -109,6 +113,52 @@ fn native_import_list_launch_and_remove_preserve_game_and_legacy_data() {
     success(&command(&data).args(["remove", &id]).output().unwrap());
     assert_eq!(fs::read_to_string(save).unwrap(), "progress");
     assert_eq!(fs::read_to_string(legacy).unwrap(), "legacy marker");
+    assert!(game.is_file());
+}
+
+#[test]
+fn desktop_service_protects_a_profile_after_the_launching_cli_has_exited() {
+    use gamemanager_api::{Context as _, Event, Message};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let game = temp.path().join("game.sh");
+    executable(
+        &game,
+        "#!/bin/sh\ni=0\nwhile [ ! -e release ] && [ \"$i\" -lt 200 ]; do\n  sleep 0.05\n  i=$((i+1))\ndone\n",
+    );
+    let id = add(&data, &game);
+    let launch = command(&data).args(["launch", &id]).output().unwrap();
+    success(&launch);
+    assert!(String::from_utf8_lossy(&launch.stdout).contains("Process started"));
+    let profile = root(&data).join("profiles").join(&id);
+    let save = profile.join("save");
+    fs::write(&save, "progress").unwrap();
+    success(&command(&data).args(["remove", &id]).output().unwrap());
+
+    let id = id.parse().unwrap();
+    let service = gamemanager_app::Service::new(root(&data));
+    let error = service
+        .dispatch(Message::RemoveOrphanProfile { id })
+        .unwrap_err();
+    assert!(error.to_string().contains("still using this profile"));
+    assert_eq!(fs::read_to_string(save).unwrap(), "progress");
+
+    fs::write(temp.path().join("release"), "").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match service.dispatch(Message::RemoveOrphanProfile { id }) {
+            Ok(Event::OrphanProfileRemoved { .. }) => break,
+            Err(error)
+                if error.to_string().contains("still using this profile")
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => panic!("expected profile removal after exit: {result:?}"),
+        }
+    }
+    assert!(!profile.exists());
     assert!(game.is_file());
 }
 
@@ -154,7 +204,9 @@ fn external_can_handle_arbitrary_non_executable_input_without_a_shell() {
     let id = String::from_utf8(output.stdout).unwrap().trim().to_owned();
     let launch = command(&data).args(["launch", &id]).output().unwrap();
     success(&launch);
-    assert!(String::from_utf8_lossy(&launch.stdout).contains("game startup not confirmed"));
+    assert!(
+        String::from_utf8_lossy(&launch.stdout).contains("exited during startup (exit code 0)")
+    );
     assert_eq!(
         await_text(&temp.path().join("arguments")),
         format!(

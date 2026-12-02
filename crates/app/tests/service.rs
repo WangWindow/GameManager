@@ -4,8 +4,9 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
 use gamemanager_api::{
-    Context, DesignSystem, Event, GameDraft, Level, LibrarySort, LibraryView, Message,
-    OperationProgress, RunnerKind, ScanOptions, ScanRequest, ScanSelection, ThemePreference,
+    Context, DesignSystem, Event, GameDraft, LaunchOutcome, LaunchReport, Level, LibrarySort,
+    LibraryView, Message, OperationProgress, RunnerKind, ScanOptions, ScanRequest, ScanSelection,
+    ThemePreference,
 };
 use gamemanager_config::Preferences;
 
@@ -290,7 +291,7 @@ esac
     assert!(!state.wine.ready);
     assert!(!state.wine.directory.exists());
     assert_eq!(state.wine_list.len(), 1);
-    service.dispatch(Message::Launch { id: game_id }).unwrap();
+    service.launch(game_id, None).unwrap();
     assert_eq!(
         wait_for_text(&prefix.directory.join("started")),
         format!("{}\n{}\n", prefix.directory.display(), src.display())
@@ -324,7 +325,7 @@ esac
     );
     fs::remove_file(prefix.directory.join("system.reg")).unwrap();
     assert!(snapshot(&service).games[0].needs_setup);
-    assert!(service.dispatch(Message::Launch { id: game_id }).is_err());
+    assert!(service.launch(game_id, None).is_err());
     service.dispatch(prepare()).unwrap();
     assert!(!snapshot(&service).games[0].needs_setup);
 
@@ -375,12 +376,19 @@ fn launch_starts_a_native_game_inside_its_profile() {
     let Event::GameSaved { id } = service.dispatch(Message::AddGame(draft(&path))).unwrap() else {
         panic!("save response expected");
     };
-    let Event::Launched { title, outcome } = service.dispatch(Message::Launch { id }).unwrap()
-    else {
-        panic!("launch response expected");
-    };
+    let LaunchReport {
+        title,
+        outcome,
+        log,
+    } = service.launch(id, None).unwrap();
     assert_eq!(title, "Test Game");
-    assert_eq!(outcome, gamemanager_api::LaunchOutcome::Started);
+    assert_eq!(
+        outcome,
+        LaunchOutcome::Exited {
+            status: "exit code 0".into()
+        }
+    );
+    assert!(log.is_some_and(|path| path.is_file()));
     assert_eq!(
         wait_for_text(&temp.path().join("launched")).trim(),
         temp.path()
@@ -390,6 +398,58 @@ fn launch_starts_a_native_game_inside_its_profile() {
             .display()
             .to_string()
     );
+}
+
+#[test]
+fn moved_entry_reports_the_path_and_can_be_relocated_without_replacing_its_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let original = temp.path().join("old/game.sh");
+    executable(&original);
+    let service = Service::new(temp.path().join("data"));
+    let Event::GameSaved { id } = service
+        .dispatch(Message::AddGame(draft(&original)))
+        .unwrap()
+    else {
+        panic!("save response expected");
+    };
+    let moved = temp.path().join("new/game.sh");
+    fs::create_dir(moved.parent().unwrap()).unwrap();
+    fs::rename(&original, &moved).unwrap();
+
+    let error = service.launch(id, None).unwrap_err();
+    assert_eq!(error.missing_entry.as_deref(), Some(original.as_path()));
+    assert!(error.message.contains(original.to_str().unwrap()));
+    let log = error.log.unwrap();
+    let profile = service.root().join("profiles").join(id.to_string());
+    assert_eq!(log, profile.join("launch.log"));
+    let recorded = fs::read_to_string(&log).unwrap();
+    assert!(recorded.contains(original.to_str().unwrap()));
+    service
+        .dispatch(Message::SavePreferences(Preferences {
+            record_logs: false,
+            ..Preferences::default()
+        }))
+        .unwrap();
+    assert!(service.launch(id, None).unwrap_err().log.is_none());
+    assert_eq!(fs::read_to_string(log).unwrap(), recorded);
+    let save = profile.join("save");
+    fs::write(&save, "state").unwrap();
+
+    let Event::GameSaved { id: updated } = service
+        .dispatch(Message::UpdateGame {
+            id,
+            draft: draft(&moved),
+        })
+        .unwrap()
+    else {
+        panic!("save response expected");
+    };
+    assert_eq!(id, updated);
+    assert!(matches!(
+        service.launch(id, None).unwrap().outcome,
+        LaunchOutcome::Exited { .. }
+    ));
+    assert_eq!(fs::read_to_string(save).unwrap(), "state");
 }
 
 #[test]
@@ -421,18 +481,15 @@ fn umu_launcher_failure_after_handoff_reaches_the_exit_callback() {
 
     let (send, receive) = std::sync::mpsc::channel();
     let started = std::time::Instant::now();
-    let Event::Launched { outcome, .. } = service
-        .launch_with_exit(
+    let LaunchReport { outcome, .. } = service
+        .launch(
             id,
-            Box::new(move |exit| {
+            Some(Box::new(move |exit| {
                 let _ = send.send(exit);
-            }),
+            })),
         )
-        .unwrap()
-    else {
-        panic!("launch response expected");
-    };
-    assert_eq!(outcome, gamemanager_api::LaunchOutcome::HandedOff);
+        .unwrap();
+    assert_eq!(outcome, LaunchOutcome::HandedOff);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(5),
         "{:?}",

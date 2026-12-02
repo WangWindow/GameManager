@@ -23,6 +23,7 @@ use gamemanager_ui_components::{AppButton, PageHeader, Tone, ToolbarGroup, badge
 use super::controls::{
     blocked_reason, error_banner, game_ready, page_scroll, runner_badge, runner_tone, sort_label,
 };
+use super::launch::launch_surface;
 use super::shell::Desktop;
 
 /// Responsive cover count. `available_width` excludes page padding.
@@ -60,6 +61,9 @@ pub(super) fn library_page(
         .gap(gpui::px(18.0))
         .child(header)
         .child(toolbar);
+    if let Some(launch) = launch_surface(app, view, theme) {
+        content = content.child(launch);
+    }
     if let Some(error) = app.error.clone() {
         content = content.child(error_banner(error, view, theme));
     }

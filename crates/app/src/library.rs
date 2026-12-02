@@ -1,5 +1,6 @@
 //! Persisted game records and snapshot storage.
 
+pub(crate) mod profile_use;
 mod service;
 mod store;
 

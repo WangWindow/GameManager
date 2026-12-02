@@ -5,7 +5,7 @@
 mod context;
 mod environment;
 
-pub use context::{LaunchContext, LaunchOutcome};
+pub use context::LaunchContext;
 pub use environment::{apply, record, route_output};
 
 #[cfg(test)]

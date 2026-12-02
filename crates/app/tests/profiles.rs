@@ -158,4 +158,21 @@ fn a_symlinked_profiles_root_is_not_opened_listed_or_deleted_through() {
     );
     assert!(outside.join("3/secret.txt").is_file());
     assert!(outside.join("3").is_dir());
+    assert!(service.launch(id, None).is_err());
+    assert!(!outside.join(id.to_string()).exists());
+}
+
+#[test]
+fn an_unreadable_process_record_is_not_treated_as_safe_to_delete() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = Service::new(temp.path().join("data"));
+    let profile = service.root().join("profiles/1");
+    fs::create_dir_all(&profile).unwrap();
+    fs::write(profile.join(".gamemanager-processes.toml"), "invalid = [").unwrap();
+    fs::write(profile.join("save"), "keep").unwrap();
+    let error = service
+        .dispatch(Message::RemoveOrphanProfile { id: 1 })
+        .unwrap_err();
+    assert!(error.to_string().contains("could not verify profile use"));
+    assert_eq!(fs::read_to_string(profile.join("save")).unwrap(), "keep");
 }

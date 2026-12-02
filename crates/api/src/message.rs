@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use crate::model::{
-    ComponentAction, ComponentSummary, GameDraft, LaunchOutcome, ProfileSummary, PythonSummary,
-    ScanRequest, ScanSelection, Snapshot, WinePrefixSummary, WineSummary,
+    ComponentAction, ComponentSummary, GameDraft, ProfileSummary, PythonSummary, ScanRequest,
+    ScanSelection, Snapshot, WinePrefixSummary, WineSummary,
 };
 use gamemanager_config::Preferences;
 use gamemanager_core::Component;
@@ -27,9 +27,6 @@ pub enum Message {
     },
     /// Lists active and unused profiles, including their apparent sizes.
     ListProfiles,
-    Launch {
-        id: u64,
-    },
     Scan(ScanRequest),
     Import(Vec<ScanSelection>),
     /// Imports files or package directories chosen directly, such as by a drop.
@@ -64,7 +61,6 @@ impl Message {
             Self::RemoveGame { .. } => "RemoveGame",
             Self::RemoveOrphanProfile { .. } => "RemoveOrphanProfile",
             Self::ListProfiles => "ListProfiles",
-            Self::Launch { .. } => "Launch",
             Self::Scan(_) => "Scan",
             Self::Import(_) => "Import",
             Self::ImportPaths(_) => "ImportPaths",
@@ -93,10 +89,6 @@ pub enum Event {
         id: u64,
     },
     ProfilesListed(Vec<ProfileSummary>),
-    Launched {
-        title: String,
-        outcome: LaunchOutcome,
-    },
     Scanned(Vec<crate::model::ScanCandidate>),
     Imported {
         count: usize,
@@ -125,7 +117,6 @@ mod tests {
     fn message_kinds_are_stable_for_logs_and_metrics() {
         assert_eq!(Message::Snapshot.kind(), "Snapshot");
         assert_eq!(Message::RemoveGame { id: 1 }.kind(), "RemoveGame");
-        assert_eq!(Message::Launch { id: 1 }.kind(), "Launch");
         assert_eq!(Message::ListProfiles.kind(), "ListProfiles");
         assert_eq!(
             Message::ImportPaths(vec!["/tmp".into()]).kind(),

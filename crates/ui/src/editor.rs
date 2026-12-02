@@ -21,7 +21,7 @@ use gamemanager_ui_components::{
 };
 
 use super::controls::{runner_icon, wine_prefix_name, wine_prefix_ready};
-use super::forms::EntryPick;
+use super::forms::{EditorRecovery, EntryPick};
 use super::shell::Desktop;
 
 pub(super) fn editor_content(
@@ -43,9 +43,17 @@ pub(super) fn editor_content(
 
     let mut body = gpui::div().v_flex().w_full().gap(px(14.0));
 
+    if let Some(recovery) = &form.recovery {
+        body = body.child(recovery_callout(theme, recovery));
+    }
+
     body = body.child(section(
         "Identity",
-        "What appears in the library and how it starts.",
+        if form.recovery.is_some() {
+            "Choose the moved entry. Other settings are kept."
+        } else {
+            "What appears in the library and how it starts."
+        },
         gpui::div()
             .v_flex()
             .w_full()
@@ -262,6 +270,49 @@ fn section(title: &str, description: &str, body: impl IntoElement) -> AnyElement
     Card::new()
         .child(SectionHeader::new(title).description(description))
         .child(body)
+        .into_any_element()
+}
+
+/// Keeps a moved entry visible while the rest of the game record is preserved.
+fn recovery_callout(theme: &UiTheme, recovery: &EditorRecovery) -> AnyElement {
+    Card::new()
+        .border_color(theme.color.warning.hsla())
+        .child(
+            gpui::div()
+                .v_flex()
+                .w_full()
+                .gap(px(7.0))
+                .child(
+                    gpui::div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            Icon::new(IconName::TriangleAlert)
+                                .size(px(17.0))
+                                .text_color(theme.color.warning.hsla()),
+                        )
+                        .child(
+                            gpui::div()
+                                .text_size(px(theme.text.body))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.color.text.hsla())
+                                .child("Find the game entry"),
+                        ),
+                )
+                .child(info_callout(
+                    theme,
+                    Tone::Warning,
+                    format!(
+                        "The recorded entry no longer exists: {}",
+                        recovery.missing_entry.display()
+                    ),
+                ))
+                .child(hint(
+                    theme,
+                    "Choose the moved file or folder in Entry below. The runner, arguments, and other settings are kept. If the working directory also moved, clear it to use the new entry’s folder.",
+                )),
+        )
         .into_any_element()
 }
 

@@ -15,16 +15,16 @@ use gamemanager_ui_kit::backend::prelude::FluentBuilder as _;
 use gamemanager_ui_kit::backend::px;
 use gamemanager_ui_kit::backend::{
     AnyElement, AppContext as _, Bounds, Context, Entity, ExternalPaths, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
-    Styled as _, Subscription, Window, WindowBounds, WindowDecorations, WindowOptions,
+    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
+    Render, Styled as _, Subscription, Window, WindowBounds, WindowDecorations, WindowOptions,
 };
 use smol::Timer;
 
 use gamemanager_api::{
-    ApiError, Component, ComponentSummary, DesignSystem, Event, GameSummary, LaunchExit,
-    LaunchOutcome, Level, LibrarySort, LibraryView, Message, OperationProgress, Preferences,
-    ProfileSummary, PythonSummary, RunnerKind, ScanRequest, ScanSelection, Snapshot,
-    ThemePreference, WinePrefixSummary, WineSummary,
+    ApiError, Component, ComponentSummary, DesignSystem, Event, GameSummary, Level, LibrarySort,
+    LibraryView, Message, OperationProgress, Preferences, ProfileSummary, PythonSummary,
+    RunnerKind, ScanRequest, ScanSelection, Snapshot, ThemePreference, WinePrefixSummary,
+    WineSummary,
 };
 
 use gamemanager_ui_components as ui;
@@ -36,9 +36,10 @@ use gamemanager_ui_components::theme::{ColorExt, STATUS_BAR_HEIGHT, UiTheme, act
 use gamemanager_ui_components::{AppButton, Style, palettes::Theme};
 use gamemanager_ui_kit::assets::Assets;
 
-use super::controls::{blocked_reason, wine_prefix_name};
+use super::controls::wine_prefix_name;
 use super::dialog::DialogBody;
-use super::forms::{EditorForm, EntryPick, ExclusionDraft, ScanForm};
+use super::forms::{EditorForm, EditorRecovery, EntryPick, ExclusionDraft, ScanForm};
+use super::launch::LaunchState;
 use super::library::library_page;
 use super::paths::{
     self, DATA_ROOT, LIBRARY_FILE, LOG_FILE, PROFILES, PYTHON_BIN, PYTHON_DIR, PathCache, RUNTIMES,
@@ -180,7 +181,7 @@ pub(super) struct Desktop {
     progress_scope: Option<ProgressScope>,
     pub(super) error: Option<String>,
     pub(super) status: String,
-    launch_generation: u64,
+    pub(super) launch: LaunchState,
     pub(super) loaded: bool,
     pub(super) search: Entity<InputState>,
     pub(super) new_prefix: Entity<InputState>,
@@ -248,7 +249,7 @@ impl Desktop {
             progress_scope: None,
             error: None,
             status: String::new(),
-            launch_generation: 0,
+            launch: LaunchState::default(),
             loaded: false,
             search,
             new_prefix,
@@ -503,7 +504,7 @@ impl Desktop {
         }
     }
 
-    fn notify(
+    pub(super) fn notify(
         &self,
         kind: NotificationType,
         message: impl Into<String>,
@@ -592,144 +593,6 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(super) fn launch(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
-            return;
-        }
-        let game = self.games.iter().find(|game| game.id == id);
-        if let Some(reason) = game.and_then(|game| blocked_reason(self, game)) {
-            self.notify(NotificationType::Warning, reason, window, cx);
-            return;
-        }
-        let runner = game.map(|game| game.runner);
-        let umu = runner == Some(RunnerKind::Umu);
-        self.launch_generation = self.launch_generation.wrapping_add(1);
-        let generation = self.launch_generation;
-        let label = if umu {
-            "Starting UMU…"
-        } else {
-            "Starting game…"
-        };
-        self.busy = Some(label.into());
-        self.error = None;
-        cx.notify();
-
-        let (send_exit, receive_exit) = smol::channel::bounded(1);
-        let context = self.context.clone();
-        let worker = cx.background_spawn(async move {
-            context.launch_with_exit(
-                id,
-                Box::new(move |exit| {
-                    let _ = send_exit.try_send(exit);
-                }),
-            )
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = worker.await;
-            let launched = this.update_in(cx, |this, window, cx| {
-                // Release the operation gate after the initial check, not
-                // when the runner eventually exits.
-                this.busy = None;
-                cx.notify();
-                match result {
-                    Ok(Event::Launched { title, outcome }) => {
-                        if umu && let Ok(exit) = receive_exit.try_recv() {
-                            this.report_launch_exit(runner, &title, exit, true, window, cx);
-                            return None;
-                        }
-                        let (kind, status) = match outcome {
-                            LaunchOutcome::Started => {
-                                (NotificationType::Success, format!("Started {title}"))
-                            }
-                            LaunchOutcome::HandedOff => {
-                                let launcher = if umu { "UMU" } else { "Launcher" };
-                                let message = format!(
-                                    "{launcher} started for {title}; game startup not confirmed"
-                                );
-                                (NotificationType::Info, message)
-                            }
-                        };
-                        this.status = status.clone();
-                        this.notify(kind, status.clone(), window, cx);
-                        Some((title, status))
-                    }
-                    Ok(_) => {
-                        this.status = "Unexpected launch response".into();
-                        this.notify(NotificationType::Error, this.status.clone(), window, cx);
-                        None
-                    }
-                    Err(error) => {
-                        this.status = "Could not start game".into();
-                        this.notify(NotificationType::Error, error.to_string(), window, cx);
-                        None
-                    }
-                }
-            });
-            if let Ok(Some((title, status))) = launched
-                && let Ok(exit) = receive_exit.recv().await
-            {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    let latest = this.launch_generation == generation && this.status == status;
-                    this.report_launch_exit(runner, &title, exit, latest, window, cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn report_launch_exit(
-        &mut self,
-        runner: Option<RunnerKind>,
-        title: &str,
-        exit: Result<LaunchExit, ApiError>,
-        update_status: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let umu = runner == Some(RunnerKind::Umu);
-        let launcher = runner.map_or("Runner", RunnerKind::label);
-        let (kind, message) = match exit {
-            Ok(exit) if !exit.success => (
-                NotificationType::Error,
-                format!(
-                    "{launcher} exited with {} for {title}. See the launch log.",
-                    exit.status
-                ),
-            ),
-            Ok(_) if umu => (
-                NotificationType::Info,
-                format!("UMU session ended for {title}"),
-            ),
-            Ok(_) => return,
-            Err(error) => (
-                NotificationType::Warning,
-                format!("Could not determine the {launcher} exit status for {title}: {error}"),
-            ),
-        };
-        if update_status {
-            self.status = message.clone();
-            cx.notify();
-        }
-        self.notify(kind, message, window, cx);
-    }
-
-    pub(super) fn reveal_launch_log(&self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(game) = self.games.iter().find(|game| game.id == id) else {
-            return;
-        };
-        let path = game.profile.join("launch.log");
-        if path.is_file() {
-            cx.reveal_path(&path);
-        } else {
-            self.notify(
-                NotificationType::Info,
-                "No launch log has been recorded for this game.",
-                window,
-                cx,
-            );
-        }
-    }
-
     pub(super) fn remove(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
@@ -750,8 +613,9 @@ impl Desktop {
                             window,
                             cx,
                             Message::RemoveGame { id },
-                            |this, result, window, cx| match result {
+                            move |this, result, window, cx| match result {
                                 Ok(Event::GameRemoved { .. }) => {
+                                    this.launch.clear_feedback_for(id);
                                     if this.dialog == Some(DialogKind::Game) {
                                         this.dismiss_dialog(window, cx);
                                     }
@@ -767,11 +631,12 @@ impl Desktop {
         });
     }
 
-    /// Confirms and removes one unused profile.
+    /// Confirms and removes one profile that is not linked to a library entry.
     ///
     /// The UI only exposes this for rows without a game title, but the backend
-    /// revalidates that the profile is genuinely unused before removing
-    /// anything. A failure reloads the list in case the row was stale.
+    /// revalidates that the profile is not linked and refuses deletion while a
+    /// process it started still uses it. A failure reloads the list in case the
+    /// row was stale.
     pub(super) fn delete_unused_profile(
         &mut self,
         id: u64,
@@ -812,11 +677,14 @@ impl Desktop {
         window.open_alert_dialog(cx, move |alert, _, _| {
             let app = app.clone();
             alert
-                .title(format!("Delete unused profile {id}?"))
+                .title(format!("Delete profile {id}?"))
                 .entrance(DialogEntrance::None)
                 .description(
-                    "This permanently removes the profile folder and every save inside it. \
-                     Close any game that may still be using it first. This cannot be undone.",
+                    "This profile is not linked to a library entry. GameManager checks \
+                     processes it started; a game started elsewhere may still use this \
+                     folder. Close any game that may still use it. This permanently \
+                     removes the profile folder and every save inside it, and cannot \
+                     be undone.",
                 )
                 .ok_text("Delete profile")
                 .ok_variant(gpui::component::button::ButtonVariant::Danger)
@@ -825,13 +693,13 @@ impl Desktop {
                 .on_ok(move |_, window, cx| {
                     app.update(cx, |this, cx| {
                         this.work(
-                            "Deleting unused profile…",
+                            "Deleting profile…",
                             window,
                             cx,
                             Message::RemoveOrphanProfile { id },
                             move |this, result, window, cx| match result {
                                 Ok(Event::OrphanProfileRemoved { .. }) => {
-                                    this.status = format!("Deleted unused profile {id}");
+                                    this.status = format!("Deleted profile {id}");
                                     this.notify(
                                         NotificationType::Success,
                                         this.status.clone(),
@@ -869,11 +737,23 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_editor_recovery(id, None, window, cx);
+    }
+
+    /// Opens the editor with a recovery note for a moved or missing entry.
+    pub(super) fn open_editor_recovery(
+        &mut self,
+        id: Option<u64>,
+        recovery: Option<EditorRecovery>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy.is_some() || self.dialog.is_some() {
             return;
         }
         let game = id.and_then(|id| self.games.iter().find(|game| game.id == id));
-        self.editor = Some(EditorForm::new(game, window, cx));
+        let focus_entry = recovery.is_some();
+        self.editor = Some(EditorForm::new(game, recovery, window, cx));
         self.dialog = Some(DialogKind::Game);
         self.open_dialog(
             if id.is_some() {
@@ -885,6 +765,10 @@ impl Desktop {
             window,
             cx,
         );
+        if focus_entry && let Some(form) = self.editor.as_ref() {
+            let focus = form.entry.read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+        }
     }
 
     pub(super) fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -907,6 +791,7 @@ impl Desktop {
             |this, result, window, cx| match result {
                 Ok(Event::GameSaved { id }) => {
                     this.selected = Some(id);
+                    this.launch.clear_feedback_for(id);
                     this.dismiss_dialog(window, cx);
                     this.refresh(window, cx);
                 }

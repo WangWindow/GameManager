@@ -59,12 +59,17 @@ pub trait Context: Send + Sync {
     fn dispatch_with_progress(
         &self,
         message: Message,
-        progress: &mut dyn FnMut(OperationProgress),
+       progress: &mut dyn FnMut(OperationProgress),
     ) -> Result<Event, ApiError>;
+    fn launch(
+        &self,
+        id: u64,
+        on_exit: Option<LaunchExitCallback>,
+    ) -> Result<LaunchReport, LaunchError>;
 }
 ```
 
-`Message` is the complete user-intent vocabulary:
+`Message` covers the remaining request/response operations:
 
 ```text
 Snapshot
@@ -73,7 +78,6 @@ UpdateGame { id, draft }
 RemoveGame { id }
 ListProfiles
 RemoveOrphanProfile { id }
-Launch { id }
 Scan(ScanRequest)
 Import(Vec<ScanSelection>)
 ImportPaths(Vec<PathBuf>)
@@ -87,8 +91,8 @@ SavePreferences(Preferences)
 ```
 
 `Event` is the matching response vocabulary: `Snapshot`, `GameSaved`,
-`GameRemoved`, `ProfilesListed`, `OrphanProfileRemoved`, `Launched`,
-`Scanned`, `Imported`, `PathsImported`, `ComponentChanged`, `WinePrepared`,
+`GameRemoved`, `ProfilesListed`, `OrphanProfileRemoved`, `Scanned`, `Imported`,
+`PathsImported`, `ComponentChanged`, `WinePrepared`,
 `WinePrefixPrepared`, `WineToolStarted`, `PythonInstalled`, `LogCleared`, and
 `PreferencesSaved`.
 
@@ -99,6 +103,12 @@ launch out of render callbacks. Runtime installation can emit byte counts for
 each archive and indeterminate progress for stages such as extraction. The
 desktop shows that progress by the action that initiated the operation,
 including dependency downloads. The message still has one final result.
+
+Launch has its own typed result because the initial observation and the
+eventual exit of the observed process are separate. Desktop and CLI use the
+same method. A clean early exit is distinct from a process still running, a
+wrapper handoff, or an observation failure. A missing game entry is reported
+with its path, and a recorded launch log can be opened from the failure.
 
 Native file drops send all selected paths in one `ImportPaths` request. The
 service detects direct entries and publishes the recognized subset in one
@@ -115,24 +125,30 @@ from a Windows executable. This does not change the library or the game.
 ## Data flow
 
 ```text
-GPUI view ──Message──► Service::dispatch
+GPUI view ──Context──► Service::dispatch / Service::launch
                          ├── Library     (locked TOML snapshot)
                          ├── scan        (read-only traversal + review)
                          ├── Registry    (Runner trait per launch method)
                          ├── Sandbox     (per-game HOME/XDG/TMP)
                          └── plugin      (shared components, Proton, Wine prefixes)
                               │
-                              └──Event──► controller ──► view state
+                              └──result──► controller ──► view state
 ```
 
-The library snapshot is the only persisted application state. It is published
-atomically under a lock. Game profiles and shared runtimes are separate trees;
+`library.toml` holds game records and preferences. It is published atomically
+under a lock. Game profiles and shared runtimes are separate trees;
 removing a library record never removes either. Game IDs are monotonic and
 never reused. `ListProfiles` lists associated and unused profiles and measures
 regular-file sizes without following symlinks. Normal library snapshots do
 not walk profile contents. Deletion requires confirmation and rechecks that
-the profile is unused under the library lock. UMU games point to the default
-Wine prefix or a named prefix, while HOME/XDG/temp stay per game. A snapshot
+the profile is unlinked under the library lock. Spawn and deletion also share
+`profile-use.lock`. Before releasing it, GameManager records the observed
+child's process identity in `.gamemanager-processes.toml` in the profile. This
+protects the profile after a short-lived CLI exits without changing the
+library schema. It does not track detached children or older launches that
+were never recorded.
+UMU games point to the default Wine prefix or a named prefix, while
+HOME/XDG/temp stay per game. A snapshot
 without a prefix field still selects the original default prefix. Wine
 prefixes are created explicitly; launch never creates a hidden per-game
 Wine tree or falls back to another prefix. Named prefixes are stored outside
@@ -161,9 +177,8 @@ A launch method implements `gamemanager_plugin::Runner`:
 
 ```rust
 pub trait Runner: Send + Sync {
-    fn kind(&self) -> RunnerKind;
     fn prepare(&self, game: &Game, context: &LaunchContext) -> io::Result<Command>;
-    fn outcome(&self) -> LaunchOutcome;
+    fn hands_off(&self) -> bool;
 }
 ```
 

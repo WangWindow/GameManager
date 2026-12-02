@@ -11,8 +11,8 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand, ValueEnum};
 
 use gamemanager_api::{
-    Component, ComponentAction, Context, Event, GameDraft, LaunchOutcome, Message, RunnerKind,
-    ScanOptions, ScanRequest,
+    Component, ComponentAction, Context, Event, GameDraft, LaunchError, LaunchOutcome,
+    LaunchReport, Message, RunnerKind, ScanOptions, ScanRequest,
 };
 
 const APP_ID: &str = "io.choco.gamemanager";
@@ -118,6 +118,12 @@ pub(super) fn run(cli: Cli, context: Arc<dyn Context>) -> ExitCode {
         Err(error) => {
             gamemanager_log::error!("{error}");
             eprintln!("gamemanager: {error}");
+            if let Some(path) = error
+                .downcast_ref::<LaunchError>()
+                .and_then(|error| error.log.as_deref())
+            {
+                eprintln!("Launch log: {}", path.display());
+            }
             ExitCode::FAILURE
         }
     }
@@ -175,14 +181,17 @@ fn execute(cli: Cli, context: &Arc<dyn Context>) -> Result<(), Box<dyn Error>> {
             print_added(context.dispatch(Message::AddGame(draft))?)?;
         }
         Some(Command::Launch { id }) => {
-            let Event::Launched { title, outcome } = context.dispatch(Message::Launch { id })?
-            else {
-                return Err(unexpected("launch").into());
-            };
+            let LaunchReport { title, outcome, .. } = context.launch(id, None)?;
             match outcome {
-                LaunchOutcome::Started => println!("Started {title}"),
+                LaunchOutcome::Started => println!("Process started for {title}"),
                 LaunchOutcome::HandedOff => {
                     println!("Launcher started for {title}; game startup not confirmed");
+                }
+                LaunchOutcome::Exited { status } => {
+                    println!("Process for {title} exited during startup ({status})");
+                }
+                LaunchOutcome::Unconfirmed => {
+                    println!("Could not confirm process startup for {title}");
                 }
             }
         }

@@ -7,6 +7,7 @@ mod controls;
 mod dialog;
 mod editor;
 mod forms;
+mod launch;
 mod library;
 mod paths;
 mod progress;

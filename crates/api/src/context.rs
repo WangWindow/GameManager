@@ -1,8 +1,8 @@
 //! The single port implemented by the application and consumed by every UI.
 
 use crate::error::ApiError;
+use crate::launch::{LaunchError, LaunchExitCallback, LaunchReport};
 use crate::message::{Event, Message};
-use crate::model::LaunchExit;
 use gamemanager_core::OperationProgress;
 
 /// In-process request/response boundary.
@@ -23,18 +23,18 @@ pub trait Context: Send + Sync {
         self.dispatch(message)
     }
 
-    /// Dispatches a launch and reports its final process status once known.
+    /// Launches one game and returns the initial process observation.
     ///
-    /// The callback runs at most once, possibly on a background thread: after
-    /// a clean exit during startup, or when a process that survived startup
-    /// finally exits or cannot be waited for. A nonzero startup exit is
-    /// returned as an error without a callback. Implementations without
-    /// monitoring support dispatch normally and never call it.
-    fn launch_with_exit(
+    /// If supplied, the callback runs at most once, possibly before this method
+    /// returns for a clean early exit, or later on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns a startup failure with available recovery information, without
+    /// invoking the callback.
+    fn launch(
         &self,
         id: u64,
-        _on_exit: Box<dyn FnOnce(Result<LaunchExit, ApiError>) + Send>,
-    ) -> Result<Event, ApiError> {
-        self.dispatch(Message::Launch { id })
-    }
+        on_exit: Option<LaunchExitCallback>,
+    ) -> Result<LaunchReport, LaunchError>;
 }

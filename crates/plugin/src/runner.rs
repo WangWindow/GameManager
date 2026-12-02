@@ -7,26 +7,36 @@ use std::time::{Duration, Instant};
 
 use gamemanager_core::{Game, LaunchTarget, RunnerKind};
 use gamemanager_log as logging;
-use gamemanager_sandbox::{LaunchContext, LaunchOutcome, apply, record, route_output};
+use gamemanager_sandbox::{LaunchContext, apply, record, route_output};
 
-/// How long a fresh process is watched before the launch is reported as handed off.
+/// How long a fresh process is watched before its startup outcome is reported.
 const STARTUP_GRACE: Duration = Duration::from_millis(1000);
 /// Poll interval used while observing a fresh process.
 const STARTUP_POLL: Duration = Duration::from_millis(25);
 
-/// A launch method that can prepare its process and report its startup shape.
-pub trait Runner: Send + Sync {
-    fn kind(&self) -> RunnerKind;
+/// Initial observation of the spawned process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaunchOutcome {
+    /// The directly started process survived the startup grace period.
+    Started,
+    /// A wrapper survived the grace period, not necessarily the game.
+    HandedOff,
+    /// The process exited cleanly during startup.
+    Exited { status: String },
+    /// The process was spawned but could not be observed.
+    Unconfirmed,
+}
 
+/// A launch method that can prepare its process.
+pub trait Runner: Send + Sync {
     /// Builds the runner-owned prefix of the command line.
     fn prepare(&self, game: &Game, context: &LaunchContext) -> io::Result<Command>;
 
-    /// Whether the process is direct or hands off to a wrapper.
-    fn outcome(&self) -> LaunchOutcome;
+    /// Whether the prepared command is a wrapper rather than the game itself.
+    fn hands_off(&self) -> bool;
 }
 
-/// The fixed built-in runner set. Third-party runners can be added by
-/// implementing [`Runner`] and extending the registry.
+/// The fixed, compile-time set of built-in runners.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Registry;
 
@@ -77,11 +87,14 @@ impl Registry {
     ///
     /// A process that exits unsuccessfully during the startup grace period is
     /// reported as an error with its exit code or signal. A clean immediate
-    /// exit is accepted. A process still running after the grace period is
-    /// reaped in the background; while the manager process stays alive, later
-    /// failures are logged to the profile but cannot be surfaced as a launch
-    /// error. A short-lived CLI cannot record an exit that happens after it
-    /// has already returned.
+    /// exit is reported as [`LaunchOutcome::Exited`]. A process still running
+    /// after the grace period is reported as [`LaunchOutcome::Started`] for a
+    /// direct game process or [`LaunchOutcome::HandedOff`] for a wrapper, then
+    /// reaped in the background. A failed observation is reported as
+    /// [`LaunchOutcome::Unconfirmed`] and the process is still reaped. While the
+    /// manager process stays alive, later failures are logged to the profile
+    /// but cannot be surfaced as a launch error. A short-lived CLI cannot
+    /// record an exit that happens after it has already returned.
     ///
     /// # Errors
     ///
@@ -97,9 +110,10 @@ impl Registry {
     ///
     /// The callback runs at most once, after the corresponding log entry: for a
     /// clean exit within the startup grace, or for a completed background wait
-    /// (success, nonzero exit, or wait error). A nonzero startup exit is
-    /// returned as an error without invoking the callback. A surviving wrapper
-    /// is not the game, so `Ok` still does not confirm game startup.
+    /// (success, nonzero exit, wait error), including after an observation
+    /// failure. A nonzero startup exit is returned as an error without invoking
+    /// the callback. A surviving wrapper is not the game, so
+    /// [`LaunchOutcome::HandedOff`] still does not confirm game startup.
     ///
     /// # Errors
     ///
@@ -110,13 +124,33 @@ impl Registry {
         context: &LaunchContext,
         on_exit: ExitCallback,
     ) -> io::Result<LaunchOutcome> {
+        self.launch_with_spawn(game, context, |command| command.spawn(), on_exit)
+    }
+
+    /// Launches a game using the caller's spawn transaction.
+    ///
+    /// The transaction may coordinate the spawn with application state. On
+    /// success it hands the child back so the runner can observe and reap it.
+    /// On error it must not leave an untracked child running.
+    ///
+    /// # Errors
+    ///
+    /// Returns preparation, spawn transaction, or startup errors.
+    pub fn launch_with_spawn(
+        &self,
+        game: &Game,
+        context: &LaunchContext,
+        spawn: impl FnOnce(&mut Command) -> io::Result<Child>,
+        on_exit: ExitCallback,
+    ) -> io::Result<LaunchOutcome> {
         let completion = Arc::new(Completion::new(on_exit));
         let kind = game.target.kind();
         let mut command = self.command(game, context).map_err(|error| {
             let line = format!(
-                "prepare failed id={} runner={} error={error}",
+                "prepare failed id={} runner={} entry={:?} error={error}",
                 game.id,
-                kind.label()
+                kind.label(),
+                game.target.path(),
             );
             logging::error!("{line}");
             record_best_effort(context, &line);
@@ -147,7 +181,7 @@ impl Registry {
             ),
         );
         let started = Instant::now();
-        let mut child = command.spawn().map_err(|error| {
+        let mut child = spawn(&mut command).map_err(|error| {
             let line = format!(
                 "spawn failed id={} runner={} program={:?} error={error}",
                 game.id,
@@ -171,8 +205,8 @@ impl Registry {
         logging::info!("spawned pid={pid}");
         record_best_effort(context, &format!("launch start {label}"));
 
-        let outcome = self.runner(kind).outcome();
-        match observe(&mut child) {
+        let runner = self.runner(kind);
+        let outcome = match observe(&mut child) {
             Ok(Some(exit)) => {
                 let elapsed = started.elapsed().as_secs_f32();
                 let status = status_text(exit);
@@ -184,16 +218,23 @@ impl Registry {
                     record_best_effort(context, &line);
                     completion.finish(Ok(ExitReport {
                         success: true,
-                        status,
+                        status: status.clone(),
                     }));
-                    return Ok(outcome);
+                    return Ok(LaunchOutcome::Exited { status });
                 }
                 let line = format!("startup failed {label} status={status} elapsed={elapsed:.1}s");
                 logging::error!("{line}");
                 record_best_effort(context, &line);
-                return Err(startup_failure(context, &label, &status));
+                return Err(io::Error::other(format!(
+                    "{program:?} exited during startup ({status})"
+                )));
             }
             Ok(None) => {
+                let outcome = if runner.hands_off() {
+                    LaunchOutcome::HandedOff
+                } else {
+                    LaunchOutcome::Started
+                };
                 logging::info!(
                     "{label} still running after {:.1}s; reporting {outcome:?}",
                     STARTUP_GRACE.as_secs_f32()
@@ -205,15 +246,19 @@ impl Registry {
                         STARTUP_GRACE.as_secs_f32()
                     ),
                 );
+                outcome
             }
             Err(error) => {
                 logging::warn!("cannot observe {label}: {error}");
                 record_best_effort(
                     context,
-                    &format!("startup observation failed {label} error={error}"),
+                    &format!(
+                        "startup observation failed {label} error={error}; process state is unconfirmed"
+                    ),
                 );
+                LaunchOutcome::Unconfirmed
             }
-        }
+        };
 
         // One reap path for a surviving child and for a failed observation.
         reap(child, context.clone(), label, started, completion);
@@ -290,21 +335,6 @@ fn record_best_effort(context: &LaunchContext, line: &str) {
     }
 }
 
-/// Builds an actionable startup failure without changing the launch contract.
-fn startup_failure(context: &LaunchContext, label: &str, status: &str) -> io::Error {
-    let hint = if context.record_logs {
-        format!(
-            "see {} or use \"Show launch log\" in the library context menu",
-            context.log().display()
-        )
-    } else {
-        "enable \"Record launch output\" in Settings > General to capture game output, then use \"Show launch log\"".to_string()
-    };
-    io::Error::other(format!(
-        "game process {label} exited during startup with {status}; {hint}"
-    ))
-}
-
 /// Reaps a surviving process off the calling thread and records its exit.
 fn reap(
     mut child: Child,
@@ -352,26 +382,18 @@ fn reap(
 struct Native;
 
 impl Runner for Native {
-    fn kind(&self) -> RunnerKind {
-        RunnerKind::Native
-    }
-
     fn prepare(&self, game: &Game, _: &LaunchContext) -> io::Result<Command> {
         Ok(Command::new(game.target.path()))
     }
 
-    fn outcome(&self) -> LaunchOutcome {
-        LaunchOutcome::Started
+    fn hands_off(&self) -> bool {
+        false
     }
 }
 
 struct External;
 
 impl Runner for External {
-    fn kind(&self) -> RunnerKind {
-        RunnerKind::External
-    }
-
     fn prepare(&self, game: &Game, _: &LaunchContext) -> io::Result<Command> {
         let LaunchTarget::External { program, .. } = &game.target else {
             return Err(gamemanager_core::invalid(
@@ -381,18 +403,14 @@ impl Runner for External {
         Ok(Command::new(program))
     }
 
-    fn outcome(&self) -> LaunchOutcome {
-        LaunchOutcome::HandedOff
+    fn hands_off(&self) -> bool {
+        true
     }
 }
 
 struct Nwjs;
 
 impl Runner for Nwjs {
-    fn kind(&self) -> RunnerKind {
-        RunnerKind::Nwjs
-    }
-
     fn prepare(&self, game: &Game, context: &LaunchContext) -> io::Result<Command> {
         let LaunchTarget::Nwjs { entry } = &game.target else {
             return Err(gamemanager_core::invalid(
@@ -402,23 +420,19 @@ impl Runner for Nwjs {
         gamemanager_plugin_nwjs::prepare(game, entry, context)
     }
 
-    fn outcome(&self) -> LaunchOutcome {
-        LaunchOutcome::Started
+    fn hands_off(&self) -> bool {
+        false
     }
 }
 
 struct Umu;
 
 impl Runner for Umu {
-    fn kind(&self) -> RunnerKind {
-        RunnerKind::Umu
-    }
-
     fn prepare(&self, game: &Game, context: &LaunchContext) -> io::Result<Command> {
         gamemanager_plugin_umu::prepare(game, context)
     }
 
-    fn outcome(&self) -> LaunchOutcome {
-        LaunchOutcome::HandedOff
+    fn hands_off(&self) -> bool {
+        true
     }
 }
