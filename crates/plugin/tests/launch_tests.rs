@@ -5,14 +5,39 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use gamemanager_core::{Game, LaunchTarget, NwjsEntry};
-use gamemanager_plugin::{LaunchOutcome, Registry, wine_ready};
+use gamemanager_plugin::{ExitReport, LaunchOutcome, Registry, wine_ready};
 use gamemanager_sandbox::LaunchContext;
+
+/// Linux returns ETXTBSY if a fork inherits a writable descriptor for a script
+/// another test just wrote. Serializing fork/exec keeps fixtures valid without
+/// hiding the startup-observation behavior, which stays parallel.
+static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
+fn serialized_spawn(command: &mut Command) -> io::Result<Child> {
+    let _guard = SPAWN_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    command.spawn()
+}
+
+fn launch(registry: &Registry, game: &Game, context: &LaunchContext) -> io::Result<LaunchOutcome> {
+    registry.launch_with_spawn(game, context, serialized_spawn, Box::new(|_| {}))
+}
+
+fn launch_with_exit(
+    registry: &Registry,
+    game: &Game,
+    context: &LaunchContext,
+    on_exit: impl FnOnce(io::Result<ExitReport>) + Send + 'static,
+) -> io::Result<LaunchOutcome> {
+    registry.launch_with_spawn(game, context, serialized_spawn, Box::new(on_exit))
+}
 
 fn script(root: &Path, id: u64, source: &str) -> Game {
     let program = root.join(format!("game-{id}.sh"));
@@ -292,7 +317,7 @@ fn early_failure_identifies_the_program_and_records_both_streams() {
         "#!/bin/sh\nprintf 'stdout-marker\\n'\nprintf 'stderr-marker\\n' >&2\nexit 7\n",
     );
     let context = context(temp.path(), 1);
-    let error = Registry::new().launch(&game, &context).unwrap_err();
+    let error = launch(&Registry::new(), &game, &context).unwrap_err();
     let message = error.to_string();
     assert!(message.contains("exit code 7"), "{message}");
     assert!(message.contains("game-1.sh"), "{message}");
@@ -326,8 +351,8 @@ fn launch_records_stay_in_each_game_profile() {
     );
     let first_context = context(temp.path(), 1);
     let second_context = context(temp.path(), 2);
-    assert!(registry.launch(&first, &first_context).is_err());
-    assert!(registry.launch(&second, &second_context).is_err());
+    assert!(launch(&registry, &first, &first_context).is_err());
+    assert!(launch(&registry, &second, &second_context).is_err());
 
     let first_log = fs::read_to_string(first_context.log()).unwrap();
     let second_log = fs::read_to_string(second_context.log()).unwrap();
@@ -344,7 +369,7 @@ fn recording_disabled_reports_the_exit_without_creating_a_log() {
     let temp = tempfile::tempdir().unwrap();
     let game = script(temp.path(), 1, "#!/bin/sh\nprintf 'discarded\\n'\nexit 5\n");
     let context = recording_context(temp.path(), 1, false);
-    let error = Registry::new().launch(&game, &context).unwrap_err();
+    let error = launch(&Registry::new(), &game, &context).unwrap_err();
     let message = error.to_string();
     assert!(message.contains("exit code 5"), "{message}");
     assert!(!context.log().exists(), "{:?}", context.log());
@@ -356,7 +381,7 @@ fn clean_immediate_exit_is_reported_as_exited() {
     let game = script(temp.path(), 1, "#!/bin/sh\nexit 0\n");
     let context = context(temp.path(), 1);
     assert_eq!(
-        Registry::new().launch(&game, &context).unwrap(),
+        launch(&Registry::new(), &game, &context).unwrap(),
         LaunchOutcome::Exited {
             status: "exit code 0".into()
         }
@@ -381,7 +406,7 @@ fn wrapper_clean_immediate_exit_is_reported_as_exited() {
     };
     let context = context(temp.path(), 1);
     assert_eq!(
-        Registry::new().launch(&game, &context).unwrap(),
+        launch(&Registry::new(), &game, &context).unwrap(),
         LaunchOutcome::Exited {
             status: "exit code 0".into()
         }
@@ -422,7 +447,7 @@ fn umu_wrapper_is_handed_off_while_the_launcher_runs() {
     };
     let context = context(temp.path(), 1);
 
-    let outcome = Registry::new().launch(&game, &context).unwrap();
+    let outcome = launch(&Registry::new(), &game, &context).unwrap();
     assert_eq!(outcome, LaunchOutcome::HandedOff);
     let log = fs::read_to_string(context.log()).unwrap();
     assert!(log.contains("startup observation complete pid="), "{log}");
@@ -450,7 +475,7 @@ fn surviving_wrapper_is_handed_off_after_a_bounded_wait() {
     let context = context(temp.path(), 1);
 
     let started = Instant::now();
-    let outcome = Registry::new().launch(&game, &context).unwrap();
+    let outcome = launch(&Registry::new(), &game, &context).unwrap();
     let elapsed = started.elapsed();
     assert_eq!(outcome, LaunchOutcome::HandedOff);
     assert!(elapsed >= Duration::from_millis(900), "{elapsed:?}");
@@ -481,7 +506,7 @@ fn reaper_records_a_later_nonzero_exit_with_path_and_status() {
     let context = context(temp.path(), 1);
 
     let started = Instant::now();
-    let outcome = Registry::new().launch(&game, &context).unwrap();
+    let outcome = launch(&Registry::new(), &game, &context).unwrap();
     assert_eq!(outcome, LaunchOutcome::Started);
     assert!(
         started.elapsed() < Duration::from_secs(5),
@@ -507,15 +532,10 @@ fn clean_immediate_exit_completes_before_launch_returns() {
     let context = context(temp.path(), 1);
     let (send, receive) = mpsc::channel();
 
-    let outcome = Registry::new()
-        .launch_with_exit(
-            &game,
-            &context,
-            Box::new(move |exit| {
-                let _ = send.send(exit);
-            }),
-        )
-        .unwrap();
+    let outcome = launch_with_exit(&Registry::new(), &game, &context, move |exit| {
+        let _ = send.send(exit);
+    })
+    .unwrap();
     assert_eq!(
         outcome,
         LaunchOutcome::Exited {
@@ -542,13 +562,10 @@ fn startup_failure_returns_an_error_without_completing() {
     let called = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&called);
 
-    let error = Registry::new()
-        .launch_with_exit(
-            &game,
-            &context,
-            Box::new(move |_| flag.store(true, Ordering::SeqCst)),
-        )
-        .unwrap_err();
+    let error = launch_with_exit(&Registry::new(), &game, &context, move |_| {
+        flag.store(true, Ordering::SeqCst);
+    })
+    .unwrap_err();
     assert!(error.to_string().contains("exit code 7"), "{error}");
     assert!(!called.load(Ordering::SeqCst));
 }
@@ -565,15 +582,10 @@ fn background_failure_completes_once_after_the_log() {
     let context = context(temp.path(), 1);
     let (send, receive) = mpsc::channel();
 
-    let outcome = Registry::new()
-        .launch_with_exit(
-            &game,
-            &context,
-            Box::new(move |exit| {
-                let _ = send.send(exit);
-            }),
-        )
-        .unwrap();
+    let outcome = launch_with_exit(&Registry::new(), &game, &context, move |exit| {
+        let _ = send.send(exit);
+    })
+    .unwrap();
     assert_eq!(outcome, LaunchOutcome::Started);
     assert!(receive.try_recv().is_err());
 
