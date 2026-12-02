@@ -393,6 +393,78 @@ fn launch_starts_a_native_game_inside_its_profile() {
 }
 
 #[test]
+fn umu_launcher_failure_after_handoff_reaches_the_exit_callback() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("data");
+    let marker = temp.path().join("fail");
+    // Marker-gated and bounded: the launcher survives the startup grace, then
+    // fails, and a failed assertion cannot leave a permanent shell behind.
+    fake_umu(
+        &root,
+        &format!(
+            "#!/bin/sh\ni=0\nwhile [ ! -e '{}' ] && [ \"$i\" -lt 200 ]; do\n  sleep 0.05\n  i=$((i+1))\ndone\nexit 9\n",
+            marker.display()
+        ),
+    );
+    fs::create_dir_all(root.join("runtimes/umu/wine/drive_c")).unwrap();
+    fs::write(root.join("runtimes/umu/wine/system.reg"), "prefix").unwrap();
+    let program = temp.path().join("Game.exe");
+    windows_executable(&program);
+
+    let service = Service::new(root.clone());
+    let mut game = draft(&program);
+    game.runner = RunnerKind::Umu;
+    game.explicit_runner = true;
+    let Event::GameSaved { id } = service.dispatch(Message::AddGame(game)).unwrap() else {
+        panic!("save response expected");
+    };
+
+    let (send, receive) = std::sync::mpsc::channel();
+    let started = std::time::Instant::now();
+    let Event::Launched { outcome, .. } = service
+        .launch_with_exit(
+            id,
+            Box::new(move |exit| {
+                let _ = send.send(exit);
+            }),
+        )
+        .unwrap()
+    else {
+        panic!("launch response expected");
+    };
+    assert_eq!(outcome, gamemanager_api::LaunchOutcome::HandedOff);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    // A surviving launcher has no final status yet.
+    assert!(receive.try_recv().is_err());
+
+    fs::write(&marker, "").unwrap();
+    let exit = receive
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("exit callback timed out")
+        .unwrap();
+    assert!(!exit.success);
+    assert_eq!(exit.status, "exit code 9");
+    assert!(receive.try_recv().is_err());
+
+    let log = fs::read_to_string(
+        service
+            .root()
+            .join("profiles")
+            .join(id.to_string())
+            .join("launch.log"),
+    )
+    .unwrap();
+    assert!(log.contains("startup observation complete"), "{log}");
+    assert!(log.contains("process exited"), "{log}");
+    assert!(!log.contains("exited cleanly"), "{log}");
+    assert!(log.contains("status=exit code 9"), "{log}");
+}
+
+#[test]
 fn duplicate_imports_missing_ids_and_invalid_scan_inputs_are_errors() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source");

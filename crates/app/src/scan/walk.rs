@@ -9,7 +9,7 @@ use regex::Regex;
 
 use super::entry::{Candidate, is_collection, normalized_stem, title_for};
 use super::inspect::rpg_entry;
-use gamemanager_config::{MAX_DEPTH, ScanOptions};
+use gamemanager_config::{MAX_DEPTH, MAX_EXCLUSIONS, ScanOptions};
 use gamemanager_core::{
     LaunchTarget, NwjsEntry, RunnerKind, invalid, is_native, is_windows, package_manifest,
 };
@@ -24,16 +24,14 @@ const ENTRY_BUDGET: usize = 20_000;
 /// entry budget. Child symlinks are not followed; configured depth truncates
 /// traversal intentionally rather than presenting a safety-limit failure.
 pub fn scan(root: &Path, options: &ScanOptions) -> io::Result<Vec<Candidate>> {
-    if options.depth > MAX_DEPTH || options.exclude.len() > 64 {
+    if options.depth > MAX_DEPTH || options.exclude.len() > MAX_EXCLUSIONS {
         return Err(invalid("scan depth must be 0–16 and exclusions at most 64"));
     }
     let filters = options
         .exclude
         .iter()
         .map(|pattern| {
-            if pattern.trim().is_empty() || pattern.len() > 512 {
-                return Err(invalid("exclusion expressions must contain 1–512 bytes"));
-            }
+            ScanOptions::validate_exclusion(pattern)?;
             Regex::new(pattern).map_err(io::Error::other)
         })
         .collect::<io::Result<Vec<_>>>()?;

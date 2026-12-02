@@ -161,10 +161,9 @@ impl Logger {
         if !self.enabled(level) {
             return;
         }
-        let timestamp = timestamp();
         let thread = std::thread::current();
         let thread = thread.name().unwrap_or("unnamed");
-        let line = format_record(&timestamp, level, target, thread, arguments);
+        let line = format_record(OffsetDateTime::now_utc(), level, target, thread, arguments);
         if let Ok(mut file) = self.file.lock() {
             let _ = writeln!(file, "{line}");
             let _ = file.flush();
@@ -254,28 +253,22 @@ pub fn log(level: Level, target: &str, arguments: fmt::Arguments<'_>) {
     }
 }
 
-/// A compact UTC wall-clock timestamp with millisecond precision.
-fn timestamp() -> String {
-    let now = OffsetDateTime::now_utc();
-    format!(
-        "{:02}:{:02}:{:02}.{:03}",
-        now.hour(),
-        now.minute(),
-        now.second(),
-        now.millisecond()
-    )
-}
-
-/// One record with fixed columns; long thread and target names are not truncated.
+/// One record with a UTC timestamp at second precision and aligned columns.
 fn format_record(
-    timestamp: &str,
+    timestamp: OffsetDateTime,
     level: Level,
     target: &str,
     thread: &str,
     arguments: fmt::Arguments<'_>,
 ) -> String {
     format!(
-        "{timestamp} {:<5} {:<10} {:<28} {arguments}",
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {:<5} {:<10} {:<28} {arguments}",
+        timestamp.year(),
+        u8::from(timestamp.month()),
+        timestamp.day(),
+        timestamp.hour(),
+        timestamp.minute(),
+        timestamp.second(),
         level.as_str().to_ascii_uppercase(),
         thread,
         target
@@ -352,9 +345,14 @@ mod tests {
     }
 
     #[test]
-    fn records_use_aligned_columns_and_a_short_timestamp() {
+    fn records_use_aligned_columns_and_a_timestamp_at_second_precision() {
+        let timestamp = time::Date::from_calendar_date(2026, time::Month::January, 2)
+            .unwrap()
+            .with_hms_milli(3, 4, 5, 345)
+            .unwrap()
+            .assume_utc();
         let line = format_record(
-            "13:06:37.345",
+            timestamp,
             Level::Info,
             "gamemanager_app::service",
             "Worker-12",
@@ -362,9 +360,9 @@ mod tests {
         );
         assert_eq!(
             line,
-            "13:06:37.345 INFO  Worker-12  gamemanager_app::service     preferences saved"
+            "2026-01-02 03:04:05 INFO  Worker-12  gamemanager_app::service     preferences saved"
         );
-        assert_eq!(line.find("preferences"), Some(59));
+        assert_eq!(line.find("preferences"), Some(66));
     }
 
     #[test]

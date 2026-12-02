@@ -1,7 +1,7 @@
 //! Per-game HOME/XDG/temp environment.
 
 use std::fs::{self, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 use std::process::{Command, Stdio};
 
 use crate::LaunchContext;
@@ -50,4 +50,25 @@ pub fn route_output(command: &mut Command, context: &LaunchContext) -> io::Resul
         command.stdout(Stdio::null()).stderr(Stdio::null());
     }
     Ok(())
+}
+
+/// Appends one diagnostic line to the profile log when recording is enabled.
+///
+/// The file is opened in append mode so repeated launches and concurrent
+/// stdout/stderr redirection never truncate earlier output. The marker keeps
+/// manager diagnostics distinguishable from raw child output.
+///
+/// # Errors
+///
+/// Returns an error when the profile directory or log file cannot be opened.
+pub fn record(context: &LaunchContext, line: &str) -> io::Result<()> {
+    if !context.record_logs {
+        return Ok(());
+    }
+    fs::create_dir_all(&context.profile)?;
+    let mut log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(context.log())?;
+    log.write_all(format!("[gamemanager] {line}\n").as_bytes())
 }

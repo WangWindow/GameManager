@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use gamemanager_api::{
     ApiError, ComponentAction, ComponentSummary, Context, Event, GameDraft, GameSummary,
-    LaunchOutcome, Message, OperationProgress, ProfileSummary, PythonSummary, ScanCandidate,
-    ScanEntry, ScanRequest, ScanSelection, Snapshot, WinePrefixSummary, WineSummary,
+    LaunchExit, LaunchOutcome, Message, OperationProgress, ProfileSummary, PythonSummary,
+    ScanCandidate, ScanEntry, ScanRequest, ScanSelection, Snapshot, WinePrefixSummary, WineSummary,
 };
 use gamemanager_config::{DEFINITIONS, Paths};
 use gamemanager_core::{
@@ -19,6 +19,8 @@ use gamemanager_sandbox::LaunchContext;
 use crate::covers;
 use crate::library::Library;
 use crate::scan;
+
+type ExitCallback = Box<dyn FnOnce(Result<LaunchExit, ApiError>) + Send>;
 
 /// One application instance shared by the CLI and the desktop UI.
 #[derive(Clone, Debug)]
@@ -188,6 +190,10 @@ impl Service {
     }
 
     fn launch(&self, id: u64) -> Result<Event, ApiError> {
+        self.launch_monitored(id, None)
+    }
+
+    fn launch_monitored(&self, id: u64, on_exit: Option<ExitCallback>) -> Result<Event, ApiError> {
         let game = self
             .library
             .list()?
@@ -213,7 +219,22 @@ impl Service {
             game.target.kind(),
             context.profile.display()
         );
-        let outcome = self.runners.launch(&game, &context)?;
+        let outcome = match on_exit {
+            Some(on_exit) => self.runners.launch_with_exit(
+                &game,
+                &context,
+                Box::new(move |exit| {
+                    on_exit(
+                        exit.map(|exit| LaunchExit {
+                            success: exit.success,
+                            status: exit.status,
+                        })
+                        .map_err(ApiError::from),
+                    );
+                }),
+            )?,
+            None => self.runners.launch(&game, &context)?,
+        };
         logging::debug!("launch returned {:?}", outcome);
         Ok(Event::Launched {
             title: game.title,
@@ -353,6 +374,16 @@ impl Service {
 impl Context for Service {
     fn dispatch(&self, message: Message) -> Result<Event, ApiError> {
         self.dispatch_with_progress(message, &mut |_| {})
+    }
+
+    fn launch_with_exit(&self, id: u64, on_exit: ExitCallback) -> Result<Event, ApiError> {
+        let kind = Message::Launch { id }.kind();
+        logging::debug!("request {kind}");
+        let result = self.launch_monitored(id, Some(on_exit));
+        if let Err(error) = &result {
+            logging::error!("{kind} failed: {error}");
+        }
+        result
     }
 
     fn dispatch_with_progress(

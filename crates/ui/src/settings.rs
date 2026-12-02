@@ -25,7 +25,7 @@ use super::components::components_content;
 use super::controls::path_field;
 use super::paths::{DATA_ROOT, LIBRARY_FILE, LOG_FILE, PROFILES, RUNTIMES};
 use super::python::python_content;
-use super::scan::{depth_stepper, step_depth};
+use super::scan::{depth_stepper, exclusions_editor, step_depth};
 use super::shell::{Desktop, SettingsTab, palette_for};
 
 pub(super) fn settings_content(
@@ -247,6 +247,55 @@ fn general_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEle
         );
     }
 
+    let exclusion_count = preferences.scan.exclude.len();
+    let exclusion_badge = if exclusion_count == 1 {
+        "1 rule".to_owned()
+    } else {
+        format!("{exclusion_count} rules")
+    };
+    let add_exclusion_entity = view.clone();
+    let remove_exclusion_entity = view.clone();
+    let reset_rules_entity = view.clone();
+    let exclusions = exclusions_editor(
+        theme,
+        "settings-exclusions",
+        &preferences.scan.exclude,
+        &app.settings_exclusion,
+        busy,
+        Some(
+            gpui::div()
+                .h_flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(badge(theme, Tone::Neutral, exclusion_badge))
+                .child(
+                    AppButton::new("scan-exclusions-reset")
+                        .label("Reset rules")
+                        .icon(IconName::RefreshCw)
+                        .small()
+                        .ghost()
+                        .tooltip("Replace the rules with the built-in list")
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| {
+                            reset_rules_entity.update(cx, |this, cx| {
+                                this.reset_settings_exclusions(window, cx);
+                            });
+                        }),
+                )
+                .into_any_element(),
+        ),
+        move |window, cx| {
+            add_exclusion_entity.update(cx, |this, cx| {
+                this.add_settings_exclusion(window, cx);
+            });
+        },
+        move |index, window, cx| {
+            remove_exclusion_entity.update(cx, |this, cx| {
+                this.remove_settings_exclusion(index, window, cx);
+            });
+        },
+    );
+
     let reset_scan = view.clone();
     let scanning = group(
         theme,
@@ -259,6 +308,12 @@ fn general_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEle
                 Some("Ranks alternatives"),
                 preferred,
             ),
+            gpui::div()
+                .w_full()
+                .px(px(theme.space.md))
+                .py(theme.row_padding_y)
+                .child(exclusions)
+                .into_any_element(),
             row(
                 theme,
                 "Scan defaults",
@@ -283,7 +338,7 @@ fn general_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEle
     let logs_entity = view.clone();
     let logs = Switch::new("record-logs")
         .checked(preferences.record_logs)
-        .accessibility_label("Record runner output")
+        .accessibility_label("Record launch output")
         .disabled(busy)
         .on_change(move |checked, window, cx| {
             logs_entity.update(cx, |this, cx| {
@@ -295,8 +350,8 @@ fn general_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEle
         "Runner output",
         [row(
             theme,
-            "Record console output",
-            Some("Append to launch.log"),
+            "Record launch output",
+            Some("Append runner output and launch diagnostics to each game's launch.log"),
             logs,
         )],
     );
@@ -789,36 +844,21 @@ fn maintenance_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> An
     let about = group(
         theme,
         "About",
-        [
-            row(
-                theme,
-                "GameManager",
-                Some("Native, NW.js, UMU, and External runners"),
-                gpui::div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(badge(theme, Tone::Neutral, format!("v{version}")))
-                    .child(
-                        Icon::new(IconName::Gamepad2)
-                            .size(px(16.0))
-                            .text_color(theme.color.text_tertiary.hsla()),
-                    ),
-            ),
-            row(
-                theme,
-                "Shortcuts",
-                Some("Search, refresh, and game settings"),
-                gpui::div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(hint(theme, "Ctrl+F"))
-                    .child(hint(theme, "Ctrl+R"))
-                    .child(hint(theme, "Ctrl+,"))
-                    .child(hint(theme, "Shift+F10")),
-            ),
-        ],
+        [row(
+            theme,
+            "GameManager",
+            Some("Native, NW.js, UMU, and External runners"),
+            gpui::div()
+                .h_flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(badge(theme, Tone::Neutral, format!("v{version}")))
+                .child(
+                    Icon::new(IconName::Gamepad2)
+                        .size(px(16.0))
+                        .text_color(theme.color.text_tertiary.hsla()),
+                ),
+        )],
     );
 
     gpui::div()

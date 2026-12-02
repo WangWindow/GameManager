@@ -1,27 +1,58 @@
 //! Scan dialog: folder, options, and candidate selection before import.
 
+mod options;
+
 use std::rc::Rc;
 
 use gamemanager_ui_kit::backend as gpui;
 use gamemanager_ui_kit::backend::assets::IconName;
-use gamemanager_ui_kit::backend::component::{Icon, StyledExt as _};
+use gamemanager_ui_kit::backend::component::{Icon, Sizable as _, StyledExt as _};
 use gamemanager_ui_kit::backend::prelude::FluentBuilder as _;
 use gamemanager_ui_kit::backend::{
     AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, px,
 };
 
-use gamemanager_api::{MAX_DEPTH, RunnerKind};
-use gamemanager_ui_components::form_controls::TextArea;
+use gamemanager_api::{MAX_DEPTH, RunnerKind, ScanCandidate};
 use gamemanager_ui_components::selection::Checkbox;
-use gamemanager_ui_components::setting_row;
 use gamemanager_ui_components::theme::{ColorExt, UiTheme};
 use gamemanager_ui_components::{
-    AppButton, Card, PathField, SectionHeader, Tone, badge, empty_state, hint,
+    AppButton, Card, PathField, Spinner, Tone, badge, divider, empty_state,
 };
 
 use super::controls::runner_icon;
+use super::forms::ExclusionDraft;
 use super::shell::Desktop;
+
+/// Adds one validated exclusion rule through the shared editor.
+pub(super) fn add_exclusion(rules: &mut Vec<String>, typed: &str) -> Result<(), String> {
+    options::add_exclusion(rules, typed)
+}
+
+/// Removes one exclusion rule through the shared editor.
+pub(super) fn remove_exclusion(rules: &mut Vec<String>, index: usize) {
+    options::remove_exclusion(rules, index);
+}
+
+/// Restores the built-in exclusion rules through the shared editor.
+pub(super) fn reset_exclusions(rules: &mut Vec<String>) {
+    options::reset_exclusions(rules);
+}
+
+/// Renders the shared itemized exclusion editor.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn exclusions_editor(
+    theme: &UiTheme,
+    id: &'static str,
+    rules: &[String],
+    draft: &ExclusionDraft,
+    busy: bool,
+    action: Option<AnyElement>,
+    on_add: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    on_remove: impl Fn(usize, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    options::exclusions_editor(theme, id, rules, draft, busy, action, on_add, on_remove)
+}
 
 /// A single step of the scan-depth control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +159,36 @@ pub(super) fn depth_stepper(
         .into_any_element()
 }
 
+fn field_label(theme: &UiTheme, text: &'static str) -> gpui::Div {
+    gpui::div()
+        .text_size(px(theme.text.caption))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.color.text_secondary.hsla())
+        .child(text)
+}
+
+fn scanning_state(theme: &UiTheme) -> AnyElement {
+    gpui::div()
+        .h_flex()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .py(px(theme.space.xl))
+        .rounded(px(theme.radius.card))
+        .border_1()
+        .border_dashed()
+        .border_color(theme.color.border.hsla())
+        .child(Spinner::new().small().color(theme.color.accent.hsla()))
+        .child(
+            gpui::div()
+                .text_size(px(theme.text.label))
+                .text_color(theme.color.text_secondary.hsla())
+                .child("Scanning folder…"),
+        )
+        .into_any_element()
+}
+
 pub(super) fn scan_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyElement {
     let Some(scan) = &app.scan else {
         return gpui::div().into_any_element();
@@ -150,19 +211,17 @@ pub(super) fn scan_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiThem
         .label(if scan.scanned { "Rescan" } else { "Scan" })
         .icon(IconName::Search)
         .primary()
-        .small()
         .disabled(busy || !has_directory)
         .on_click(move |_, window, cx| {
             scan_entity.update(cx, |this, cx| this.start_scan(window, cx));
         });
-    let folder = Card::new()
-        .child(
-            SectionHeader::new("Folder")
-                .description("Discovery is read-only. Nothing is imported until you choose it."),
-        )
-        .child(folder_field)
-        .child(gpui::div().h_flex().justify_end().child(scan_button))
-        .into_any_element();
+    let folder_row = gpui::div()
+        .h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(6.0))
+        .child(gpui::div().flex_1().min_w_0().child(folder_field))
+        .child(scan_button);
 
     let depth_entity = view.clone();
     let depth = depth_stepper(
@@ -208,61 +267,104 @@ pub(super) fn scan_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiThem
         );
     }
 
+    let compact_options = gpui::div()
+        .h_flex()
+        .w_full()
+        .flex_wrap()
+        .items_center()
+        .gap(px(theme.space.lg))
+        .child(
+            gpui::div()
+                .h_flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(field_label(theme, "Depth"))
+                .child(depth),
+        )
+        .child(
+            gpui::div()
+                .h_flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(field_label(theme, "Preferred entry"))
+                .child(preferred),
+        );
+
+    let add_exclusion_entity = view.clone();
+    let remove_exclusion_entity = view.clone();
+    let exclusions = exclusions_editor(
+        theme,
+        "scan-exclusions",
+        &scan.exclude,
+        &scan.exclude_draft,
+        busy,
+        None,
+        move |window, cx| {
+            add_exclusion_entity.update(cx, |this, cx| {
+                if let Some(scan) = this.scan.as_mut() {
+                    let typed = scan.exclude_draft.input.read(cx).value().trim().to_owned();
+                    match add_exclusion(&mut scan.exclude, &typed) {
+                        Ok(()) => scan.exclude_draft.clear(window, cx),
+                        Err(message) => scan.exclude_draft.error = Some(message),
+                    }
+                }
+                cx.notify();
+            });
+        },
+        move |index, _window, cx| {
+            remove_exclusion_entity.update(cx, |this, cx| {
+                if let Some(scan) = this.scan.as_mut() {
+                    remove_exclusion(&mut scan.exclude, index);
+                    scan.exclude_draft.error = None;
+                }
+                cx.notify();
+            });
+        },
+    );
+
     let save_entity = view.clone();
-    let options = Card::new()
-        .child(SectionHeader::new("Options"))
-        .child(setting_row(
-            theme,
-            "Depth",
-            Some("How many folder levels to search"),
-            depth,
-        ))
-        .child(setting_row(
-            theme,
-            "Preferred entry",
-            Some("Ranks alternatives when several are found"),
-            preferred,
-        ))
+    let save_row = gpui::div().h_flex().w_full().justify_end().child(
+        AppButton::new("scan-save-defaults")
+            .label("Save as defaults")
+            .small()
+            .ghost()
+            .disabled(busy)
+            .on_click(move |_, window, cx| {
+                save_entity.update(cx, |this, cx| this.save_scan_defaults(window, cx));
+            }),
+    );
+
+    let setup = Card::new()
+        .padding(px(0.0))
         .child(
             gpui::div()
                 .v_flex()
                 .w_full()
-                .gap(px(5.0))
+                .child(gpui::div().p(px(theme.space.md)).child(folder_row))
+                .child(divider(theme))
                 .child(
                     gpui::div()
-                        .text_size(px(theme.text.caption))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.color.text_secondary.hsla())
-                        .child("Exclude expressions · one per line"),
+                        .px(px(theme.space.md))
+                        .py(px(theme.space.sm))
+                        .child(compact_options),
                 )
+                .child(divider(theme))
+                .child(gpui::div().p(px(theme.space.md)).child(exclusions))
+                .child(divider(theme))
                 .child(
-                    TextArea::new(&scan.exclusions)
-                        .aria_label("Exclude expressions")
-                        .disabled(busy),
+                    gpui::div()
+                        .px(px(theme.space.md))
+                        .py(px(theme.space.sm))
+                        .child(save_row),
                 ),
-        )
-        .child(
-            gpui::div().h_flex().justify_end().child(
-                AppButton::new("scan-save-defaults")
-                    .label("Save as defaults")
-                    .small()
-                    .ghost()
-                    .disabled(busy)
-                    .on_click(move |_, window, cx| {
-                        save_entity.update(cx, |this, cx| this.save_scan_defaults(window, cx));
-                    }),
-            ),
         )
         .into_any_element();
 
-    let mut body = gpui::div()
-        .v_flex()
-        .w_full()
-        .gap(px(14.0))
-        .child(folder)
-        .child(options);
+    let mut body = gpui::div().v_flex().w_full().gap(px(14.0)).child(setup);
 
-    if !scan.scanned {
+    if !scan.scanned && scan.scanning {
+        body = body.child(scanning_state(theme));
+    } else if !scan.scanned {
         body = body.child(empty_state(
             theme,
             IconName::FolderSearch,
@@ -279,17 +381,13 @@ pub(super) fn scan_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiThem
             None,
         ));
     } else {
-        let all_selected = scan
-            .candidates
-            .iter()
-            .enumerate()
-            .filter(|(_, candidate)| !candidate.duplicate)
-            .all(|(index, _)| scan.selected.get(index).copied().unwrap_or(false));
+        let eligible = selectable_count(&scan.candidates);
+        let all_selected = all_selectable_selected(&scan.candidates, &scan.selected);
         let select_entity = view.clone();
         let select_all = Checkbox::new("scan-select-all")
-            .label(format!("Select all · {}", scan.candidates.len()))
+            .label(format!("Select all · {eligible}"))
             .checked(all_selected)
-            .disabled(busy)
+            .disabled(busy || eligible == 0)
             .on_change(move |checked, _, cx| {
                 select_entity.update(cx, |this, cx| {
                     if let Some(scan) = this.scan.as_mut() {
@@ -304,8 +402,27 @@ pub(super) fn scan_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiThem
                     cx.notify();
                 });
             });
+        let results_header = gpui::div()
+            .h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                gpui::div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(theme.text.label))
+                    .text_color(theme.color.text_secondary.hsla())
+                    .child(scan_summary(&scan.candidates, &scan.selected)),
+            )
+            .child(select_all);
 
-        let mut results = gpui::div().v_flex().w_full().gap(px(8.0)).child(select_all);
+        let mut results = gpui::div()
+            .v_flex()
+            .w_full()
+            .gap(px(8.0))
+            .child(results_header);
         for (index, candidate) in scan.candidates.iter().enumerate() {
             let selected = scan.selected.get(index).copied().unwrap_or(false);
             let chosen = scan.entry.get(index).copied().unwrap_or(0);
@@ -409,10 +526,53 @@ pub(super) fn scan_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiThem
             }
             results = results.child(row);
         }
-        body = body.child(hint(theme, "Selected games are added to the library."));
         body = body.child(results);
     }
     body.into_any_element()
+}
+
+/// Number of candidates a bulk selection can change.
+pub(super) fn selectable_count(candidates: &[ScanCandidate]) -> usize {
+    candidates
+        .iter()
+        .filter(|candidate| !candidate.duplicate)
+        .count()
+}
+
+/// Whether every selectable candidate is selected; an empty list is never "all".
+pub(super) fn all_selectable_selected(candidates: &[ScanCandidate], selected: &[bool]) -> bool {
+    let mut any = false;
+    for (index, candidate) in candidates.iter().enumerate() {
+        if candidate.duplicate {
+            continue;
+        }
+        any = true;
+        if !selected.get(index).copied().unwrap_or(false) {
+            return false;
+        }
+    }
+    any
+}
+
+/// A compact line for found, selected, and already-imported counts.
+pub(super) fn scan_summary(candidates: &[ScanCandidate], selected: &[bool]) -> String {
+    let found = candidates.len();
+    let imported = candidates
+        .iter()
+        .filter(|candidate| candidate.duplicate)
+        .count();
+    let selected = candidates
+        .iter()
+        .enumerate()
+        .filter(|(index, candidate)| {
+            !candidate.duplicate && selected.get(*index).copied().unwrap_or(false)
+        })
+        .count();
+    let mut summary = format!("{found} found · {selected} selected");
+    if imported > 0 {
+        summary.push_str(&format!(" · {imported} already imported"));
+    }
+    summary
 }
 
 #[cfg(test)]

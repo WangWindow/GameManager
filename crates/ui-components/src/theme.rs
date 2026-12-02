@@ -2,7 +2,7 @@
 
 use gamemanager_ui_kit::backend as gpui;
 use gamemanager_ui_kit::backend::component::{Theme as KitTheme, ThemeMode};
-use gamemanager_ui_kit::backend::{App, Global, Hsla, Pixels, px};
+use gamemanager_ui_kit::backend::{Anchor, App, Global, Hsla, Pixels, px};
 
 use gamemanager_ui_theme::{Color, Palette, Theme};
 
@@ -18,6 +18,12 @@ impl ColorExt for Color {
         gpui::rgba(self.value()).into()
     }
 }
+
+/// Height of the desktop's bottom status bar.
+///
+/// The status bar and the toast placement share this value so a notification
+/// never rests on top of the status line.
+pub const STATUS_BAR_HEIGHT: Pixels = px(30.0);
 
 /// The GPUI global for the resolved project tokens.
 #[derive(Clone, Copy, Debug)]
@@ -306,6 +312,17 @@ fn project_onto_kit(kit: &mut KitTheme, theme: UiTheme) {
     // Fluent and GitHub are flat control languages; Base is the elevated one.
     kit.shadow = theme.style == Style::Base;
     kit.focus_ring = true;
+    // Toasts live in the bottom-right corner so transient status does not
+    // compete with the title bar, search, or the top of an open dialog. The
+    // stack anchors to the window's bottom edge, so reserve the status bar
+    // plus the usual edge gap; otherwise a resting toast covers the status
+    // line along the right side of the window.
+    kit.notification.placement = Anchor::BottomRight;
+    kit.notification.margins.bottom = STATUS_BAR_HEIGHT + px(16.0);
+    // Upstream also slides a bottom-anchored toast by up to 96px while it
+    // enters or leaves, and exposes no clip or motion override for that
+    // transition. Sizing the margin for the resting card keeps the status bar
+    // readable; a 96px larger margin would leave a permanent empty band.
 }
 
 #[cfg(test)]
@@ -414,6 +431,21 @@ mod tests {
             project_onto_kit(&mut native, UiTheme::new(style, Theme::NeutralDark));
             assert_eq!(native.shadow, style == Style::Base);
         }
+    }
+
+    #[test]
+    fn toasts_project_to_the_bottom_right_above_the_status_bar() {
+        let mut native = KitTheme::default();
+        project_onto_kit(&mut native, UiTheme::new(Style::Base, Theme::NeutralDark));
+        assert_eq!(native.notification.placement, Anchor::BottomRight);
+        assert_eq!(
+            native.notification.margins.bottom,
+            STATUS_BAR_HEIGHT + px(16.0)
+        );
+        assert!(
+            native.notification.margins.bottom > STATUS_BAR_HEIGHT,
+            "a resting toast must clear the status bar"
+        );
     }
 
     #[test]

@@ -20,6 +20,7 @@ use gamemanager_ui_components::{
 
 use super::controls::path_field;
 use super::paths::{self, WINE_DEFAULT};
+use super::progress::progress_lane;
 use super::shell::Desktop;
 
 pub(super) fn components_content(
@@ -27,14 +28,7 @@ pub(super) fn components_content(
     view: &Entity<Desktop>,
     theme: &UiTheme,
 ) -> AnyElement {
-    let mut page = gpui::div()
-        .v_flex()
-        .w_full()
-        .gap(px(theme.space.md))
-        .child(hint(
-            theme,
-            "Shared runtimes used by every game. UMU also owns the Wine prefixes below.",
-        ));
+    let mut page = gpui::div().v_flex().w_full().gap(px(theme.space.md));
     for component in Component::ALL {
         let status = app
             .components
@@ -70,6 +64,11 @@ fn component_card(
     };
 
     let mut actions = gpui::div().h_flex().items_center().gap(px(4.0));
+    actions = actions.child(progress_lane(
+        format!("component-progress-{}", component.key()),
+        app.progress_for_component(component),
+        theme,
+    ));
     if version.is_some() {
         let entity = view.clone();
         actions = actions.child(

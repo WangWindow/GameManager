@@ -13,7 +13,7 @@ use gamemanager_ui_components::{AppButton, Tone, info_callout};
 use super::editor::editor_content;
 use super::scan::scan_content;
 use super::settings::settings_content;
-use super::shell::{Desktop, DialogKind, operation_bar};
+use super::shell::{Desktop, DialogKind};
 
 /// Observes the controller so an open dialog follows asynchronous results.
 pub(super) struct DialogBody {
@@ -77,19 +77,6 @@ impl Render for DialogBody {
         if let Some(error) = error {
             content = content.child(info_callout(&theme, Tone::Danger, error));
         }
-        if let Some(progress) = progress {
-            content = content.child(operation_bar(&progress, &theme));
-        } else if let Some(label) = busy_label {
-            content = content.child(
-                gpui::div()
-                    .h_flex()
-                    .items_center()
-                    .gap(gpui::px(7.0))
-                    .text_size(gpui::px(theme.text.label))
-                    .text_color(theme.color.text_secondary.hsla())
-                    .child(label),
-            );
-        }
         if dialog == Some(DialogKind::Settings) {
             content = content.child(body);
         } else {
@@ -101,12 +88,32 @@ impl Render for DialogBody {
                     .child(body),
             );
         }
+        // Busy and scoped progress live in the footer's fixed-height slot.
+        // Prepending them above the body used to shove every control down for
+        // the duration of a routine save or install.
+        let status_text = match progress {
+            Some(progress) => progress.detail.as_ref().map_or_else(
+                || progress.label.clone(),
+                |detail| format!("{} · {detail}", progress.label),
+            ),
+            None => busy_label.unwrap_or_default(),
+        };
+        let mut status = gpui::div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(gpui::px(theme.text.caption))
+            .text_color(theme.color.text_tertiary.hsla());
+        if !status_text.is_empty() {
+            status = status.child(status_text);
+        }
         let mut footer = gpui::div()
             .h_flex()
             .w_full()
-            .justify_end()
+            .items_center()
             .gap(gpui::px(8.0))
-            .pt(gpui::px(4.0));
+            .pt(gpui::px(4.0))
+            .child(status);
         let close = self.app.clone();
         let dismiss = match dialog {
             Some(DialogKind::Game | DialogKind::Scan) => {

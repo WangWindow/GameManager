@@ -241,7 +241,7 @@ fn toolbar(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyElement
     let refresh = AppButton::new("library-refresh")
         .icon(IconName::RefreshCw)
         .small()
-        .tooltip("Refresh (Ctrl+R)")
+        .tooltip("Refresh")
         .aria_label("Refresh library")
         .disabled(busy)
         .on_click(move |_, window, cx| {
@@ -444,6 +444,7 @@ fn card(
         .context_menu(move |menu, _, _| {
             let launch = menu_entity.clone();
             let settings = menu_entity.clone();
+            let logs = menu_entity.clone();
             let remove = menu_entity.clone();
             menu.item(
                 PopupMenuItem::new("Launch")
@@ -458,6 +459,11 @@ fn card(
                     .on_click(move |_, window, cx| {
                         settings.update(cx, |this, cx| this.open_editor(Some(id), window, cx));
                     }),
+            )
+            .item(
+                PopupMenuItem::new("Show launch log").on_click(move |_, window, cx| {
+                    logs.update(cx, |this, cx| this.reveal_launch_log(id, window, cx));
+                }),
             )
             .separator()
             .item(
@@ -631,6 +637,7 @@ fn list_row(
         .context_menu(move |menu, _, _| {
             let launch = menu_entity.clone();
             let settings = menu_entity.clone();
+            let logs = menu_entity.clone();
             let remove = menu_entity.clone();
             menu.item(
                 PopupMenuItem::new("Launch")
@@ -645,6 +652,11 @@ fn list_row(
                     .on_click(move |_, window, cx| {
                         settings.update(cx, |this, cx| this.open_editor(Some(id), window, cx));
                     }),
+            )
+            .item(
+                PopupMenuItem::new("Show launch log").on_click(move |_, window, cx| {
+                    logs.update(cx, |this, cx| this.reveal_launch_log(id, window, cx));
+                }),
             )
             .separator()
             .item(

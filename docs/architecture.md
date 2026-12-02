@@ -97,7 +97,8 @@ task and posts the result back to the GPUI entity. The CLI runs the same
 messages synchronously. This keeps filesystem work, validation, and process
 launch out of render callbacks. Runtime installation can emit byte counts for
 each archive and indeterminate progress for stages such as extraction. The
-message still has exactly one final result.
+desktop shows that progress by the action that initiated the operation,
+including dependency downloads. The message still has one final result.
 
 Native file drops send all selected paths in one `ImportPaths` request. The
 service detects direct entries and publishes the recognized subset in one
@@ -168,9 +169,17 @@ pub trait Runner: Send + Sync {
 
 The built-in implementations cover Native, NW.js, UMU, and External. The
 `Registry` selects one by `game.target.kind()`, applies arguments and profile
-environment once, then spawns a reaper thread. A new built-in runner needs a
-`RunnerKind` variant, a target shape in `core`, and a registry entry. The UI
-may need a label or icon, but does not own the runner's launch logic.
+environment once, and observes the spawned process briefly for startup
+failures. It reaps processes that outlive that check in the background.
+With launch logging enabled, child output and manager diagnostics append to
+the game's `profiles/<id>/launch.log`. The desktop can subscribe to that
+launch's exit status without blocking other actions after the initial check.
+This observes the process GameManager starts, not any detached game or its
+window.
+
+A new built-in runner needs a `RunnerKind` variant, a target shape in `core`,
+and a registry entry. The UI may need a label or icon, but does not own the
+runner's launch logic.
 
 ### Plugin boundaries
 
@@ -211,7 +220,8 @@ The desktop is one library page:
 
 - title bar with app identity, Scan, Add, and a direct Settings gear;
 - library header with card/list toggle, density, sort, search, runner filter,
-  and refresh; scan and settings use a bounded minus/value/plus depth control;
+  and refresh; scan and settings use a bounded minus/value/plus depth control
+  and an itemized exclusion-rule editor shared by both surfaces;
 - separate file and folder pickers; the entry path determines whether NW.js
   opens a package or a standalone HTML document;
 - Settings is tabbed: General, Components, Python, Profiles, and Maintenance.

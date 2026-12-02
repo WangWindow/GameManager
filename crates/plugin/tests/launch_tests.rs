@@ -6,14 +6,17 @@ use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use gamemanager_core::{Game, LaunchTarget, NwjsEntry};
 use gamemanager_plugin::{Registry, wine_ready};
 use gamemanager_sandbox::LaunchContext;
 
-fn native(root: &Path, id: u64) -> Game {
+fn script(root: &Path, id: u64, source: &str) -> Game {
     let program = root.join(format!("game-{id}.sh"));
-    fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::write(&program, source).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
     Game {
         id,
@@ -26,12 +29,33 @@ fn native(root: &Path, id: u64) -> Game {
     }
 }
 
+fn native(root: &Path, id: u64) -> Game {
+    script(root, id, "#!/bin/sh\nexit 0\n")
+}
+
 fn context(root: &Path, id: u64) -> LaunchContext {
+    recording_context(root, id, true)
+}
+
+fn recording_context(root: &Path, id: u64, record_logs: bool) -> LaunchContext {
     LaunchContext::new(
         root.join("data"),
         root.join("data/profiles").join(id.to_string()),
-        true,
+        record_logs,
     )
+}
+
+fn wait_for_log(path: &Path, needle: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(text) = fs::read_to_string(path)
+            && text.contains(needle)
+        {
+            return text;
+        }
+        assert!(Instant::now() < deadline, "no {needle:?} in {path:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn variable(command: &Command, name: &str) -> OsString {
@@ -257,4 +281,247 @@ fn umu_launch_uses_the_supplied_context_prefix_without_fallback() {
     let command = Registry::new().command(&game, &context).unwrap();
     assert_eq!(PathBuf::from(variable(&command, "WINEPREFIX")), selected);
     assert!(!data.join("runtimes/umu/wine").exists());
+}
+
+#[test]
+fn early_failure_is_actionable_and_records_both_streams() {
+    let temp = tempfile::tempdir().unwrap();
+    let game = script(
+        temp.path(),
+        1,
+        "#!/bin/sh\nprintf 'stdout-marker\\n'\nprintf 'stderr-marker\\n' >&2\nexit 7\n",
+    );
+    let context = context(temp.path(), 1);
+    let error = Registry::new().launch(&game, &context).unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("exit code 7"), "{message}");
+    assert!(message.contains("game-1.sh"), "{message}");
+    assert!(message.contains("launch.log"), "{message}");
+    assert!(message.contains("Show launch log"), "{message}");
+
+    let log = fs::read_to_string(context.log()).unwrap();
+    let prepared = log.find("[gamemanager] launch prepared").expect(&log);
+    let stdout = log.find("stdout-marker").expect(&log);
+    let stderr = log.find("stderr-marker").expect(&log);
+    let failed = log.find("[gamemanager] startup failed pid=").expect(&log);
+    // The attempt marker is written before spawn, so it cannot trail child output.
+    assert!(prepared < stdout, "{log}");
+    assert!(prepared < stderr, "{log}");
+    assert!(stdout < failed, "{log}");
+    assert!(stderr < failed, "{log}");
+    assert!(log.contains("status=exit code 7"), "{log}");
+}
+
+#[test]
+fn launch_records_stay_in_each_game_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let registry = Registry::new();
+    let first = script(
+        temp.path(),
+        1,
+        "#!/bin/sh\nprintf 'first-only\\n'\nexit 3\n",
+    );
+    let second = script(
+        temp.path(),
+        2,
+        "#!/bin/sh\nprintf 'second-only\\n'\nexit 4\n",
+    );
+    let first_context = context(temp.path(), 1);
+    let second_context = context(temp.path(), 2);
+    assert!(registry.launch(&first, &first_context).is_err());
+    assert!(registry.launch(&second, &second_context).is_err());
+
+    let first_log = fs::read_to_string(first_context.log()).unwrap();
+    let second_log = fs::read_to_string(second_context.log()).unwrap();
+    assert!(first_log.contains("first-only"), "{first_log}");
+    assert!(!first_log.contains("second-only"), "{first_log}");
+    assert!(second_log.contains("second-only"), "{second_log}");
+    assert!(!second_log.contains("first-only"), "{second_log}");
+    assert!(first_log.contains("launch prepared id=1"), "{first_log}");
+    assert!(second_log.contains("launch prepared id=2"), "{second_log}");
+}
+
+#[test]
+fn recording_disabled_returns_an_actionable_error_without_a_log() {
+    let temp = tempfile::tempdir().unwrap();
+    let game = script(temp.path(), 1, "#!/bin/sh\nprintf 'discarded\\n'\nexit 5\n");
+    let context = recording_context(temp.path(), 1, false);
+    let error = Registry::new().launch(&game, &context).unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("exit code 5"), "{message}");
+    assert!(message.contains("Record launch output"), "{message}");
+    assert!(message.contains("Settings > General"), "{message}");
+    assert!(!context.log().exists(), "{:?}", context.log());
+}
+
+#[test]
+fn clean_immediate_exit_is_accepted() {
+    let temp = tempfile::tempdir().unwrap();
+    let game = script(temp.path(), 1, "#!/bin/sh\nexit 0\n");
+    let context = context(temp.path(), 1);
+    assert_eq!(
+        Registry::new().launch(&game, &context).unwrap(),
+        gamemanager_sandbox::LaunchOutcome::Started
+    );
+    let log = fs::read_to_string(context.log()).unwrap();
+    assert!(
+        log.contains("[gamemanager] process exited cleanly pid="),
+        "{log}"
+    );
+    assert!(!log.contains("startup is not confirmed"), "{log}");
+}
+
+#[test]
+fn surviving_wrapper_is_handed_off_after_a_bounded_wait() {
+    let temp = tempfile::tempdir().unwrap();
+    let marker = temp.path().join("release");
+    // Bounded so a failed assertion or a vanished tempdir cannot leave a shell.
+    let source = format!(
+        "#!/bin/sh\ni=0\nwhile [ ! -e '{}' ] && [ \"$i\" -lt 200 ]; do\n  sleep 0.05\n  i=$((i+1))\ndone\nexit 0\n",
+        marker.display()
+    );
+    let mut game = script(temp.path(), 1, &source);
+    let program = game.target.path().to_path_buf();
+    let input = temp.path().join("input");
+    fs::write(&input, "launcher input").unwrap();
+    game.target = LaunchTarget::External { program, input };
+    let context = context(temp.path(), 1);
+
+    let started = Instant::now();
+    let outcome = Registry::new().launch(&game, &context).unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(outcome, gamemanager_sandbox::LaunchOutcome::HandedOff);
+    assert!(elapsed >= Duration::from_millis(900), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+
+    let log = fs::read_to_string(context.log()).unwrap();
+    assert!(log.contains("launch start pid="), "{log}");
+    assert!(log.contains("id=1"), "{log}");
+    assert!(log.contains("startup observation complete pid="), "{log}");
+    assert!(log.contains("startup is not confirmed"), "{log}");
+
+    fs::write(&marker, "").unwrap();
+    let log = wait_for_log(&context.log(), "process exited pid=");
+    assert!(log.contains("status=exit code 0"), "{log}");
+}
+
+#[test]
+fn reaper_records_a_later_nonzero_exit_with_path_and_status() {
+    let temp = tempfile::tempdir().unwrap();
+    let marker = temp.path().join("fail");
+    // Marker-gated and bounded: the process cannot fail before launch returns,
+    // and a failed assertion cannot leave a permanent shell behind.
+    let source = format!(
+        "#!/bin/sh\ni=0\nwhile [ ! -e '{}' ] && [ \"$i\" -lt 200 ]; do\n  sleep 0.05\n  i=$((i+1))\ndone\nexit 9\n",
+        marker.display()
+    );
+    let game = script(temp.path(), 1, &source);
+    let context = context(temp.path(), 1);
+
+    let started = Instant::now();
+    let outcome = Registry::new().launch(&game, &context).unwrap();
+    assert_eq!(outcome, gamemanager_sandbox::LaunchOutcome::Started);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    // The child is still waiting, so no eventual status can exist yet.
+    let log = fs::read_to_string(context.log()).unwrap();
+    assert!(!log.contains("process exited pid="), "{log}");
+    assert!(log.contains("startup observation complete pid="), "{log}");
+
+    fs::write(&marker, "").unwrap();
+    let log = wait_for_log(&context.log(), "process exited pid=");
+    assert!(log.contains("status=exit code 9"), "{log}");
+    assert!(log.contains("program="), "{log}");
+    assert!(log.contains("game-1.sh"), "{log}");
+}
+
+#[test]
+fn clean_immediate_exit_completes_before_launch_returns() {
+    let temp = tempfile::tempdir().unwrap();
+    let game = native(temp.path(), 1);
+    let context = context(temp.path(), 1);
+    let (send, receive) = mpsc::channel();
+
+    let outcome = Registry::new()
+        .launch_with_exit(
+            &game,
+            &context,
+            Box::new(move |exit| {
+                let _ = send.send(exit);
+            }),
+        )
+        .unwrap();
+    assert_eq!(outcome, gamemanager_sandbox::LaunchOutcome::Started);
+    let exit = receive
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap()
+        .unwrap();
+    assert!(exit.success);
+    assert_eq!(exit.status, "exit code 0");
+    assert!(receive.try_recv().is_err());
+
+    let log = fs::read_to_string(context.log()).unwrap();
+    assert!(log.contains("process exited cleanly pid="), "{log}");
+}
+
+#[test]
+fn startup_failure_returns_an_error_without_completing() {
+    let temp = tempfile::tempdir().unwrap();
+    let game = script(temp.path(), 1, "#!/bin/sh\nexit 7\n");
+    let context = context(temp.path(), 1);
+    let called = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&called);
+
+    let error = Registry::new()
+        .launch_with_exit(
+            &game,
+            &context,
+            Box::new(move |_| flag.store(true, Ordering::SeqCst)),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("exit code 7"), "{error}");
+    assert!(!called.load(Ordering::SeqCst));
+}
+
+#[test]
+fn background_failure_completes_once_after_the_log() {
+    let temp = tempfile::tempdir().unwrap();
+    let marker = temp.path().join("fail");
+    let source = format!(
+        "#!/bin/sh\ni=0\nwhile [ ! -e '{}' ] && [ \"$i\" -lt 200 ]; do\n  sleep 0.05\n  i=$((i+1))\ndone\nexit 9\n",
+        marker.display()
+    );
+    let game = script(temp.path(), 1, &source);
+    let context = context(temp.path(), 1);
+    let (send, receive) = mpsc::channel();
+
+    let outcome = Registry::new()
+        .launch_with_exit(
+            &game,
+            &context,
+            Box::new(move |exit| {
+                let _ = send.send(exit);
+            }),
+        )
+        .unwrap();
+    assert_eq!(outcome, gamemanager_sandbox::LaunchOutcome::Started);
+    assert!(receive.try_recv().is_err());
+
+    fs::write(&marker, "").unwrap();
+    let exit = receive
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap();
+    assert!(!exit.success);
+    assert_eq!(exit.status, "exit code 9");
+    assert!(receive.try_recv().is_err());
+
+    let log = fs::read_to_string(context.log()).unwrap();
+    assert!(log.contains("startup observation complete pid="), "{log}");
+    assert!(log.contains("process exited pid="), "{log}");
+    assert!(!log.contains("exited cleanly"), "{log}");
+    assert!(log.contains("status=exit code 9"), "{log}");
 }

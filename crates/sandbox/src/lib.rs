@@ -6,7 +6,7 @@ mod context;
 mod environment;
 
 pub use context::{LaunchContext, LaunchOutcome};
-pub use environment::{apply, route_output};
+pub use environment::{apply, record, route_output};
 
 #[cfg(test)]
 mod tests {
@@ -71,6 +71,27 @@ mod tests {
         assert!(context.home().is_dir());
         assert!(context.temporary().is_dir());
         assert!(!context.wine_prefix.exists());
+    }
+
+    #[test]
+    fn diagnostics_append_only_when_recording_is_enabled() {
+        let temp = tempfile::tempdir().unwrap();
+        let recording = context(temp.path(), 3, true);
+        fs::create_dir_all(&recording.profile).unwrap();
+        fs::write(recording.log(), "existing-output\n").unwrap();
+        record(&recording, "launch start").unwrap();
+        record(&recording, "process exited status=exit code 2").unwrap();
+        let log = fs::read_to_string(recording.log()).unwrap();
+        assert!(log.starts_with("existing-output\n"), "{log}");
+        assert!(log.contains("[gamemanager] launch start\n"), "{log}");
+        assert!(
+            log.contains("[gamemanager] process exited status=exit code 2\n"),
+            "{log}"
+        );
+
+        let discarded = context(temp.path(), 5, false);
+        record(&discarded, "hidden").unwrap();
+        assert!(!discarded.log().exists());
     }
 
     #[test]

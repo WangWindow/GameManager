@@ -178,6 +178,17 @@ pub enum LaunchOutcome {
     HandedOff,
 }
 
+/// Final status of a launched process, reported after the launch returns.
+///
+/// For a handoff this describes the launcher process, not necessarily the game
+/// it eventually starts. The transition callback may run on a background
+/// thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchExit {
+    pub success: bool,
+    pub status: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

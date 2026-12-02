@@ -15,52 +15,37 @@ use gamemanager_ui_kit::backend::prelude::FluentBuilder as _;
 use gamemanager_ui_kit::backend::px;
 use gamemanager_ui_kit::backend::{
     AnyElement, AppContext as _, Bounds, Context, Entity, ExternalPaths, FocusHandle,
-    Focusable as _, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
-    PathPromptOptions, Render, Styled as _, Subscription, Window, WindowBounds, WindowDecorations,
-    WindowOptions,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    Styled as _, Subscription, Window, WindowBounds, WindowDecorations, WindowOptions,
 };
 use smol::Timer;
 
 use gamemanager_api::{
-    ApiError, Component, ComponentSummary, DesignSystem, Event, GameSummary, Level, LibrarySort,
-    LibraryView, Message, OperationProgress, Preferences, ProfileSummary, PythonSummary,
-    RunnerKind, ScanRequest, ScanSelection, Snapshot, ThemePreference, WinePrefixSummary,
-    WineSummary,
+    ApiError, Component, ComponentSummary, DesignSystem, Event, GameSummary, LaunchExit,
+    LaunchOutcome, Level, LibrarySort, LibraryView, Message, OperationProgress, Preferences,
+    ProfileSummary, PythonSummary, RunnerKind, ScanRequest, ScanSelection, Snapshot,
+    ThemePreference, WinePrefixSummary, WineSummary,
 };
 
 use gamemanager_ui_components as ui;
 use gamemanager_ui_components::feedback::{
-    ProgressState, Toast as Notification, progress as progress_bar,
+    NotificationType, ProgressState, progress as progress_bar, toast,
 };
-use gamemanager_ui_components::overlays::WindowExt as _;
-use gamemanager_ui_components::theme::{ColorExt, UiTheme, active};
+use gamemanager_ui_components::overlays::{DialogEntrance, WindowExt as _};
+use gamemanager_ui_components::theme::{ColorExt, STATUS_BAR_HEIGHT, UiTheme, active};
 use gamemanager_ui_components::{AppButton, Style, palettes::Theme};
 use gamemanager_ui_kit::assets::Assets;
 
 use super::controls::{blocked_reason, wine_prefix_name};
 use super::dialog::DialogBody;
-use super::forms::{EditorForm, EntryPick, ScanForm};
+use super::forms::{EditorForm, EntryPick, ExclusionDraft, ScanForm};
 use super::library::library_page;
 use super::paths::{
     self, DATA_ROOT, LIBRARY_FILE, LOG_FILE, PROFILES, PYTHON_BIN, PYTHON_DIR, PathCache, RUNTIMES,
     WINE_DEFAULT,
 };
-use super::progress::ProgressView;
-
-gamemanager_ui_kit::backend::actions!(
-    gamemanager,
-    [
-        FocusSearch,
-        Refresh,
-        LaunchSelected,
-        EditSelected,
-        OpenSettings,
-        Left,
-        Right,
-        Up,
-        Down
-    ]
-);
+use super::progress::{ProgressScope, ProgressView, scope_for};
+use super::scan::{add_exclusion, remove_exclusion, reset_exclusions};
 
 /// Settings tabs mirror the grouped management surface in the dialog.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -192,12 +177,15 @@ pub(super) struct Desktop {
     pub(super) scan: Option<ScanForm>,
     pub(super) busy: Option<String>,
     pub(super) progress: Option<ProgressView>,
+    progress_scope: Option<ProgressScope>,
     pub(super) error: Option<String>,
     pub(super) status: String,
+    launch_generation: u64,
     pub(super) loaded: bool,
     pub(super) search: Entity<InputState>,
     pub(super) new_prefix: Entity<InputState>,
     pub(super) new_prefix_error: Option<String>,
+    pub(super) settings_exclusion: ExclusionDraft,
     pub(super) paths: PathCache,
     pub(super) focus: FocusHandle,
     _search_subscription: Subscription,
@@ -211,17 +199,6 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Self {
         window.set_window_title("GameManager");
-        cx.bind_keys([
-            KeyBinding::new("ctrl-f", FocusSearch, None),
-            KeyBinding::new("ctrl-r", Refresh, None),
-            KeyBinding::new("ctrl-,", OpenSettings, None),
-            KeyBinding::new("enter", LaunchSelected, Some("GameLibrary")),
-            KeyBinding::new("shift-f10", EditSelected, Some("GameLibrary")),
-            KeyBinding::new("left", Left, Some("GameLibrary")),
-            KeyBinding::new("right", Right, Some("GameLibrary")),
-            KeyBinding::new("up", Up, Some("GameLibrary")),
-            KeyBinding::new("down", Down, Some("GameLibrary")),
-        ]);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search games"));
         let search_subscription =
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
@@ -268,12 +245,15 @@ impl Desktop {
             scan: None,
             busy: None,
             progress: None,
+            progress_scope: None,
             error: None,
             status: String::new(),
+            launch_generation: 0,
             loaded: false,
             search,
             new_prefix,
             new_prefix_error: None,
+            settings_exclusion: ExclusionDraft::new("New exclusion regex", window, cx),
             paths: PathCache::default(),
             focus: cx.focus_handle(),
             _search_subscription: search_subscription,
@@ -298,6 +278,7 @@ impl Desktop {
         }
         self.busy = Some(label.into());
         self.progress = None;
+        self.progress_scope = scope_for(&message);
         self.error = None;
         cx.notify();
 
@@ -349,6 +330,7 @@ impl Desktop {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = None;
                 this.progress = None;
+                this.progress_scope = None;
                 finished(this, result, window, cx);
                 cx.notify();
             });
@@ -362,6 +344,22 @@ impl Desktop {
 
     pub(super) fn busy(&self) -> bool {
         self.busy.is_some()
+    }
+
+    /// The current progress when it belongs to the given component.
+    pub(super) fn progress_for_component(&self, component: Component) -> Option<&ProgressView> {
+        match self.progress_scope {
+            Some(ProgressScope::Component(owner)) if owner == component => self.progress.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The current progress when managed Python itself is the operation.
+    pub(super) fn progress_for_python(&self) -> Option<&ProgressView> {
+        match self.progress_scope {
+            Some(ProgressScope::Python) => self.progress.as_ref(),
+            _ => None,
+        }
     }
 
     fn apply_snapshot(&mut self, snapshot: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
@@ -464,6 +462,7 @@ impl Desktop {
         }
         self.busy = Some("Refreshing…".into());
         self.progress = None;
+        self.progress_scope = None;
         cx.notify();
         let context = self.context.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -504,8 +503,15 @@ impl Desktop {
         }
     }
 
-    fn notify(&self, kind: Notification, window: &mut Window, cx: &mut Context<Self>) {
-        window.push_notification(kind, cx);
+    fn notify(
+        &self,
+        kind: NotificationType,
+        message: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let theme = *active(cx);
+        window.push_notification(toast(kind, &theme, message.into()), cx);
     }
 
     fn open_dialog(
@@ -522,6 +528,7 @@ impl Desktop {
             let app = app.clone();
             dialog
                 .title(title)
+                .entrance(DialogEntrance::None)
                 .width(px(width))
                 .child(body.clone())
                 .on_close(move |_, _, cx| {
@@ -580,52 +587,6 @@ impl Desktop {
         games
     }
 
-    fn columns(&self, window: &Window) -> usize {
-        super::library::columns(
-            (window.viewport_size().width.as_f32() - 56.0).min(1160.0),
-            self.preferences.compact_grid,
-        )
-    }
-
-    pub(super) fn select_offset(
-        &mut self,
-        offset: isize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.focus.is_focused(window) || self.dialog.is_some() {
-            return;
-        }
-        let ids: Vec<_> = self.visible().iter().map(|game| game.id).collect();
-        if ids.is_empty() {
-            return;
-        }
-        let current = ids
-            .iter()
-            .position(|id| Some(*id) == self.selected)
-            .unwrap_or(0);
-        let next = if offset < 0 {
-            current.saturating_sub(offset.unsigned_abs())
-        } else {
-            (current + offset as usize).min(ids.len() - 1)
-        };
-        self.selected = Some(ids[next]);
-        cx.notify();
-    }
-
-    pub(super) fn select_vertical(
-        &mut self,
-        direction: isize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let offset = match self.preferences.view {
-            LibraryView::List => direction,
-            LibraryView::Cards => direction * self.columns(window) as isize,
-        };
-        self.select_offset(offset, window, cx);
-    }
-
     pub(super) fn select_game(&mut self, id: u64, cx: &mut Context<Self>) {
         self.selected = Some(id);
         cx.notify();
@@ -635,32 +596,138 @@ impl Desktop {
         if self.busy.is_some() {
             return;
         }
-        if let Some(game) = self.games.iter().find(|game| game.id == id)
-            && let Some(reason) = blocked_reason(self, game)
-        {
-            self.error = Some(reason);
-            cx.notify();
+        let game = self.games.iter().find(|game| game.id == id);
+        if let Some(reason) = game.and_then(|game| blocked_reason(self, game)) {
+            self.notify(NotificationType::Warning, reason, window, cx);
             return;
         }
-        self.work(
-            "Starting game…",
-            window,
-            cx,
-            Message::Launch { id },
-            |this, result, window, cx| match result {
-                Ok(Event::Launched { title, outcome }) => {
-                    this.status = match outcome {
-                        gamemanager_api::LaunchOutcome::Started => format!("Started {title}"),
-                        gamemanager_api::LaunchOutcome::HandedOff => {
-                            format!("Handed {title} to its runner")
+        let runner = game.map(|game| game.runner);
+        let umu = runner == Some(RunnerKind::Umu);
+        self.launch_generation = self.launch_generation.wrapping_add(1);
+        let generation = self.launch_generation;
+        let label = if umu {
+            "Starting UMU…"
+        } else {
+            "Starting game…"
+        };
+        self.busy = Some(label.into());
+        self.error = None;
+        cx.notify();
+
+        let (send_exit, receive_exit) = smol::channel::bounded(1);
+        let context = self.context.clone();
+        let worker = cx.background_spawn(async move {
+            context.launch_with_exit(
+                id,
+                Box::new(move |exit| {
+                    let _ = send_exit.try_send(exit);
+                }),
+            )
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = worker.await;
+            let launched = this.update_in(cx, |this, window, cx| {
+                // Release the operation gate after the initial check, not
+                // when the runner eventually exits.
+                this.busy = None;
+                cx.notify();
+                match result {
+                    Ok(Event::Launched { title, outcome }) => {
+                        if umu && let Ok(exit) = receive_exit.try_recv() {
+                            this.report_launch_exit(runner, &title, exit, true, window, cx);
+                            return None;
                         }
-                    };
-                    this.notify(Notification::success(this.status.clone()), window, cx);
+                        let (kind, status) = match outcome {
+                            LaunchOutcome::Started => {
+                                (NotificationType::Success, format!("Started {title}"))
+                            }
+                            LaunchOutcome::HandedOff => {
+                                let launcher = if umu { "UMU" } else { "Launcher" };
+                                let message = format!(
+                                    "{launcher} started for {title}; game startup not confirmed"
+                                );
+                                (NotificationType::Info, message)
+                            }
+                        };
+                        this.status = status.clone();
+                        this.notify(kind, status.clone(), window, cx);
+                        Some((title, status))
+                    }
+                    Ok(_) => {
+                        this.status = "Unexpected launch response".into();
+                        this.notify(NotificationType::Error, this.status.clone(), window, cx);
+                        None
+                    }
+                    Err(error) => {
+                        this.status = "Could not start game".into();
+                        this.notify(NotificationType::Error, error.to_string(), window, cx);
+                        None
+                    }
                 }
-                Ok(_) => this.fail("Unexpected launch response", window, cx),
-                Err(error) => this.fail(error.to_string(), window, cx),
-            },
-        );
+            });
+            if let Ok(Some((title, status))) = launched
+                && let Ok(exit) = receive_exit.recv().await
+            {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let latest = this.launch_generation == generation && this.status == status;
+                    this.report_launch_exit(runner, &title, exit, latest, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn report_launch_exit(
+        &mut self,
+        runner: Option<RunnerKind>,
+        title: &str,
+        exit: Result<LaunchExit, ApiError>,
+        update_status: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let umu = runner == Some(RunnerKind::Umu);
+        let launcher = runner.map_or("Runner", RunnerKind::label);
+        let (kind, message) = match exit {
+            Ok(exit) if !exit.success => (
+                NotificationType::Error,
+                format!(
+                    "{launcher} exited with {} for {title}. See the launch log.",
+                    exit.status
+                ),
+            ),
+            Ok(_) if umu => (
+                NotificationType::Info,
+                format!("UMU session ended for {title}"),
+            ),
+            Ok(_) => return,
+            Err(error) => (
+                NotificationType::Warning,
+                format!("Could not determine the {launcher} exit status for {title}: {error}"),
+            ),
+        };
+        if update_status {
+            self.status = message.clone();
+            cx.notify();
+        }
+        self.notify(kind, message, window, cx);
+    }
+
+    pub(super) fn reveal_launch_log(&self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(game) = self.games.iter().find(|game| game.id == id) else {
+            return;
+        };
+        let path = game.profile.join("launch.log");
+        if path.is_file() {
+            cx.reveal_path(&path);
+        } else {
+            self.notify(
+                NotificationType::Info,
+                "No launch log has been recorded for this game.",
+                window,
+                cx,
+            );
+        }
     }
 
     pub(super) fn remove(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -672,6 +739,7 @@ impl Desktop {
             let app = app.clone();
             alert
                 .title("Remove from library?")
+                .entrance(DialogEntrance::None)
                 .description("Game files, profiles, and saves will be preserved.")
                 .ok_text("Remove")
                 .cancel_text("Cancel")
@@ -724,7 +792,8 @@ impl Desktop {
         };
         if profile.game_title.is_some() {
             self.notify(
-                Notification::warning("This profile belongs to a game and cannot be deleted here."),
+                NotificationType::Warning,
+                "This profile belongs to a game and cannot be deleted here.",
                 window,
                 cx,
             );
@@ -732,7 +801,8 @@ impl Desktop {
         }
         if !profile.exists {
             self.notify(
-                Notification::warning("This profile folder is not available to delete."),
+                NotificationType::Warning,
+                "This profile folder is not available to delete.",
                 window,
                 cx,
             );
@@ -743,6 +813,7 @@ impl Desktop {
             let app = app.clone();
             alert
                 .title(format!("Delete unused profile {id}?"))
+                .entrance(DialogEntrance::None)
                 .description(
                     "This permanently removes the profile folder and every save inside it. \
                      Close any game that may still be using it first. This cannot be undone.",
@@ -762,7 +833,8 @@ impl Desktop {
                                 Ok(Event::OrphanProfileRemoved { .. }) => {
                                     this.status = format!("Deleted unused profile {id}");
                                     this.notify(
-                                        Notification::success(this.status.clone()),
+                                        NotificationType::Success,
+                                        this.status.clone(),
                                         window,
                                         cx,
                                     );
@@ -774,7 +846,12 @@ impl Desktop {
                                 }
                                 Err(error) => {
                                     let message = error.to_string();
-                                    this.notify(Notification::error(message.clone()), window, cx);
+                                    this.notify(
+                                        NotificationType::Error,
+                                        message.clone(),
+                                        window,
+                                        cx,
+                                    );
                                     this.fail(message, window, cx);
                                     this.load_profiles(window, cx);
                                 }
@@ -1071,9 +1148,10 @@ impl Desktop {
         let Some(directory) = scan.directory.clone() else {
             return;
         };
-        let options = scan.options(cx);
+        let options = scan.options();
         if let Some(scan) = self.scan.as_mut() {
             scan.scanned = false;
+            scan.scanning = true;
             scan.candidates.clear();
             scan.selected.clear();
             scan.entry.clear();
@@ -1093,10 +1171,21 @@ impl Desktop {
                         scan.entry = vec![0; candidates.len()];
                         scan.candidates = candidates;
                         scan.scanned = true;
+                        scan.scanning = false;
                     }
                 }
-                Ok(_) => this.fail("Unexpected scan response", window, cx),
-                Err(error) => this.fail(error.to_string(), window, cx),
+                Ok(_) => {
+                    if let Some(scan) = this.scan.as_mut() {
+                        scan.scanning = false;
+                    }
+                    this.fail("Unexpected scan response", window, cx);
+                }
+                Err(error) => {
+                    if let Some(scan) = this.scan.as_mut() {
+                        scan.scanning = false;
+                    }
+                    this.fail(error.to_string(), window, cx);
+                }
             },
         );
     }
@@ -1131,7 +1220,7 @@ impl Desktop {
             |this, result, window, cx| match result {
                 Ok(Event::Imported { count }) => {
                     this.status = format!("Imported {count} games");
-                    this.notify(Notification::success(this.status.clone()), window, cx);
+                    this.notify(NotificationType::Success, this.status.clone(), window, cx);
                     this.dismiss_dialog(window, cx);
                     this.refresh(window, cx);
                 }
@@ -1158,7 +1247,8 @@ impl Desktop {
         }
         if self.dialog.is_some() {
             self.notify(
-                Notification::info("Close the open dialog before importing dropped items."),
+                NotificationType::Info,
+                "Close the open dialog before importing dropped items.",
                 window,
                 cx,
             );
@@ -1167,7 +1257,8 @@ impl Desktop {
         }
         if self.busy.is_some() {
             self.notify(
-                Notification::warning("Finish the current task before importing dropped items."),
+                NotificationType::Warning,
+                "Finish the current task before importing dropped items.",
                 window,
                 cx,
             );
@@ -1176,7 +1267,8 @@ impl Desktop {
         }
         if !self.loaded {
             self.notify(
-                Notification::warning("Refresh the library before importing dropped items."),
+                NotificationType::Warning,
+                "Refresh the library before importing dropped items.",
                 window,
                 cx,
             );
@@ -1202,12 +1294,12 @@ impl Desktop {
                 }) => {
                     let summary = import_paths_summary(added, duplicates, skipped);
                     this.status = summary.clone();
-                    let notification = match (added, skipped) {
-                        (0, 0) => Notification::info(summary),
-                        (0, _) => Notification::warning(summary),
-                        _ => Notification::success(summary),
+                    let kind = match (added, skipped) {
+                        (0, 0) => NotificationType::Info,
+                        (0, _) => NotificationType::Warning,
+                        _ => NotificationType::Success,
                     };
-                    this.notify(notification, window, cx);
+                    this.notify(kind, summary, window, cx);
                     if added > 0 {
                         this.refresh_preserving(None, window, cx);
                     }
@@ -1215,7 +1307,7 @@ impl Desktop {
                 Ok(_) => this.fail("Unexpected import response", window, cx),
                 Err(error) => {
                     let message = error.to_string();
-                    this.notify(Notification::error(message.clone()), window, cx);
+                    this.notify(NotificationType::Error, message.clone(), window, cx);
                     this.fail(message, window, cx);
                 }
             },
@@ -1226,9 +1318,65 @@ impl Desktop {
         let Some(scan) = &self.scan else {
             return;
         };
-        let options = scan.options(cx);
+        let options = scan.options();
         let mut preferences = self.preferences.clone();
         preferences.scan = options;
+        self.save_preferences(preferences, window, cx);
+    }
+
+    /// Adds the settings draft as a scan exclusion and persists it.
+    pub(super) fn add_settings_exclusion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        let typed = self
+            .settings_exclusion
+            .input
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        let mut preferences = self.preferences.clone();
+        match add_exclusion(&mut preferences.scan.exclude, &typed) {
+            Ok(()) => {
+                self.settings_exclusion.clear(window, cx);
+                self.save_preferences(preferences, window, cx);
+            }
+            Err(message) => {
+                self.settings_exclusion.error = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Removes one persisted scan exclusion.
+    pub(super) fn remove_settings_exclusion(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy.is_some() || index >= self.preferences.scan.exclude.len() {
+            return;
+        }
+        let mut preferences = self.preferences.clone();
+        remove_exclusion(&mut preferences.scan.exclude, index);
+        self.settings_exclusion.error = None;
+        self.save_preferences(preferences, window, cx);
+    }
+
+    /// Restores the built-in exclusion rules and persists them.
+    pub(super) fn reset_settings_exclusions(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy.is_some() {
+            return;
+        }
+        let mut preferences = self.preferences.clone();
+        reset_exclusions(&mut preferences.scan.exclude);
+        self.settings_exclusion.error = None;
         self.save_preferences(preferences, window, cx);
     }
 
@@ -1296,14 +1444,15 @@ impl Desktop {
                 Ok(Event::WinePrepared(wine)) => {
                     this.wine = wine;
                     this.status = "Default Wine prefix ready".into();
-                    this.notify(Notification::success(this.status.clone()), window, cx);
+                    this.notify(NotificationType::Success, this.status.clone(), window, cx);
                     this.refresh_preserving(None, window, cx);
                 }
                 Ok(_) => this.fail("Unexpected Wine preparation response", window, cx),
                 Err(error) => {
                     let message = error.to_string();
                     this.notify(
-                        Notification::error(format!("Default Wine prefix failed: {message}")),
+                        NotificationType::Error,
+                        format!("Default Wine prefix failed: {message}"),
                         window,
                         cx,
                     );
@@ -1342,14 +1491,15 @@ impl Desktop {
                     }
                     this.status =
                         format!("Wine prefix “{}” ready", wine_prefix_name(Some(&prefix.id)));
-                    this.notify(Notification::success(this.status.clone()), window, cx);
+                    this.notify(NotificationType::Success, this.status.clone(), window, cx);
                     this.refresh_preserving(None, window, cx);
                 }
                 Ok(_) => this.fail("Unexpected Wine prefix response", window, cx),
                 Err(error) => {
                     let message = error.to_string();
                     this.notify(
-                        Notification::error(format!("Wine prefix failed: {message}")),
+                        NotificationType::Error,
+                        format!("Wine prefix failed: {message}"),
                         window,
                         cx,
                     );
@@ -1401,8 +1551,8 @@ impl Desktop {
             Message::RunWineTool { id, program },
             move |this, result, window, cx| match result {
                 Ok(Event::WineToolStarted) => {
-                    this.status = format!("Started {tool} with Wine");
-                    this.notify(Notification::success(this.status.clone()), window, cx);
+                    this.status = format!("Handed {tool} to UMU; startup not confirmed");
+                    this.notify(NotificationType::Info, this.status.clone(), window, cx);
                 }
                 Ok(_) => this.fail("Unexpected Wine tool response", window, cx),
                 Err(error) => this.fail(error.to_string(), window, cx),
@@ -1462,7 +1612,7 @@ impl Desktop {
                 Ok(Event::PythonInstalled(python)) => {
                     this.python = python;
                     this.status = "Managed Python installed".into();
-                    this.notify(Notification::success(this.status.clone()), window, cx);
+                    this.notify(NotificationType::Success, this.status.clone(), window, cx);
                     this.refresh_preserving(None, window, cx);
                 }
                 Ok(_) => this.fail("Unexpected Python response", window, cx),
@@ -1508,8 +1658,19 @@ impl Desktop {
             return;
         }
         let component_label = component.label();
+        let label = match action {
+            gamemanager_api::ComponentAction::Install => {
+                format!("Installing {}…", component.label())
+            }
+            gamemanager_api::ComponentAction::Update => {
+                format!("Updating {}…", component.label())
+            }
+            gamemanager_api::ComponentAction::Remove => {
+                format!("Removing {}…", component.label())
+            }
+        };
         self.work(
-            "Updating shared runtime…",
+            label,
             window,
             cx,
             Message::Component { component, action },
@@ -1613,7 +1774,7 @@ impl Desktop {
             |this, result, window, cx| match result {
                 Ok(Event::LogCleared) => {
                     this.status = "Diagnostic log cleared".into();
-                    this.notify(Notification::success(this.status.clone()), window, cx);
+                    this.notify(NotificationType::Success, this.status.clone(), window, cx);
                 }
                 Ok(_) => this.fail("Unexpected log response", window, cx),
                 Err(error) => this.fail(error.to_string(), window, cx),
@@ -1667,46 +1828,9 @@ impl Render for Desktop {
             .size_full()
             .v_flex()
             .track_focus(&self.focus)
-            .key_context("GameLibrary")
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.import_dropped_paths(paths.paths().to_vec(), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                if this.dialog.is_none() {
-                    this.search.read(cx).focus_handle(cx).focus(window, cx);
-                    cx.notify();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &Refresh, window, cx| {
-                if this.dialog.is_none() {
-                    this.refresh(window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                this.open_settings(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &LaunchSelected, window, cx| {
-                if this.focus.is_focused(window)
-                    && this.dialog.is_none()
-                    && let Some(id) = this.selected
-                {
-                    this.launch(id, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &EditSelected, window, cx| {
-                if this.focus.is_focused(window)
-                    && this.dialog.is_none()
-                    && let Some(id) = this.selected
-                {
-                    this.open_editor(Some(id), window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &Left, window, cx| this.select_offset(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &Right, window, cx| this.select_offset(1, window, cx)))
-            .on_action(cx.listener(|this, _: &Up, window, cx| this.select_vertical(-1, window, cx)))
-            .on_action(
-                cx.listener(|this, _: &Down, window, cx| this.select_vertical(1, window, cx)),
-            )
             .child(title_bar(self, &view, &theme))
             .child(
                 gpui::div()
@@ -1815,7 +1939,7 @@ fn title_bar(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEleme
                     AppButton::new("title-settings")
                         .icon(IconName::Settings2)
                         .small()
-                        .tooltip("Settings (Ctrl+,)")
+                        .tooltip("Settings")
                         .disabled(app.busy())
                         .on_click(move |_, window, cx| {
                             settings.update(cx, |this, cx| this.open_settings(window, cx));
@@ -1998,7 +2122,7 @@ fn status_bar(app: &Desktop, theme: &UiTheme) -> AnyElement {
         .w_full()
         .items_center()
         .gap(px(10.0))
-        .h(px(30.0))
+        .h(STATUS_BAR_HEIGHT)
         .px(px(22.0))
         .border_t_1()
         .border_color(theme.color.border_subtle.hsla())

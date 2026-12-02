@@ -84,7 +84,7 @@ pub struct Preferences {
     pub theme: ThemePreference,
     #[serde(alias = "design_system")]
     pub style: DesignSystem,
-    /// Append runner stdout/stderr to the game's profile rather than discarding it.
+    /// Append runner output and launch diagnostics to the game's profile.
     pub record_logs: bool,
     /// New scans start from these values.
     pub scan: ScanOptions,

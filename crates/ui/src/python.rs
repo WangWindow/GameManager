@@ -13,6 +13,7 @@ use gamemanager_ui_components::{AppButton, Card, Tone, badge, hint, icon_tile, i
 
 use super::controls::path_field;
 use super::paths::{PYTHON_BIN, PYTHON_DIR};
+use super::progress::progress_lane;
 use super::shell::Desktop;
 
 pub(super) fn python_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyElement {
@@ -33,6 +34,14 @@ pub(super) fn python_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiTh
         .on_click(move |_, window, cx| {
             install.update(cx, |this, cx| this.install_python(window, cx));
         });
+
+    let python_progress = app.progress_for_python();
+    let show_install = !ready || python_progress.is_some();
+    let mut install_area = gpui::div().h_flex().items_center().gap(px(8.0));
+    install_area = install_area.child(progress_lane("python-progress", python_progress, theme));
+    if !ready {
+        install_area = install_area.child(install_button);
+    }
 
     let mut body = gpui::div()
         .v_flex()
@@ -80,7 +89,7 @@ pub(super) fn python_content(app: &Desktop, view: &Entity<Desktop>, theme: &UiTh
                             "Pinned CPython used by UMU. Installed with uv; the uv installer is not kept after setup.",
                         )),
                 )
-                .when(!ready, |this| this.child(install_button)),
+                .when(show_install, |this| this.child(install_area)),
         );
     if let Some(state) = app.paths.get(PYTHON_DIR) {
         body = body.child(path_field(

@@ -11,8 +11,8 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand, ValueEnum};
 
 use gamemanager_api::{
-    Component, ComponentAction, Context, Event, GameDraft, Message, RunnerKind, ScanOptions,
-    ScanRequest,
+    Component, ComponentAction, Context, Event, GameDraft, LaunchOutcome, Message, RunnerKind,
+    ScanOptions, ScanRequest,
 };
 
 const APP_ID: &str = "io.choco.gamemanager";
@@ -175,8 +175,15 @@ fn execute(cli: Cli, context: &Arc<dyn Context>) -> Result<(), Box<dyn Error>> {
             print_added(context.dispatch(Message::AddGame(draft))?)?;
         }
         Some(Command::Launch { id }) => {
-            if let Event::Launched { title, .. } = context.dispatch(Message::Launch { id })? {
-                println!("Started {title}");
+            let Event::Launched { title, outcome } = context.dispatch(Message::Launch { id })?
+            else {
+                return Err(unexpected("launch").into());
+            };
+            match outcome {
+                LaunchOutcome::Started => println!("Started {title}"),
+                LaunchOutcome::HandedOff => {
+                    println!("Launcher started for {title}; game startup not confirmed");
+                }
             }
         }
         Some(Command::Remove { id }) => {

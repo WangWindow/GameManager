@@ -48,17 +48,49 @@ pub(super) struct EditorForm {
     pub(super) profile_field: Option<Entity<InputState>>,
 }
 
+/// A one-line draft for a new exclusion rule and its inline error.
+pub(super) struct ExclusionDraft {
+    pub(super) input: Entity<InputState>,
+    pub(super) error: Option<String>,
+}
+
+impl ExclusionDraft {
+    pub(super) fn new(
+        placeholder: &'static str,
+        window: &mut gamemanager_ui_kit::backend::Window,
+        cx: &mut gamemanager_ui_kit::backend::App,
+    ) -> Self {
+        Self {
+            input: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)),
+            error: None,
+        }
+    }
+
+    /// Clears the typed rule and any inline error after a successful add.
+    pub(super) fn clear(
+        &mut self,
+        window: &mut gamemanager_ui_kit::backend::Window,
+        cx: &mut gamemanager_ui_kit::backend::App,
+    ) {
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.error = None;
+    }
+}
+
 /// Transient scan inputs, options, and results.
 pub(super) struct ScanForm {
     pub(super) directory: Option<PathBuf>,
     pub(super) directory_field: Entity<InputState>,
     pub(super) depth: usize,
-    pub(super) exclusions: Entity<TextareaState>,
+    pub(super) exclude: Vec<String>,
+    pub(super) exclude_draft: ExclusionDraft,
     pub(super) preferred: RunnerKind,
     pub(super) candidates: Vec<ScanCandidate>,
     pub(super) selected: Vec<bool>,
     pub(super) entry: Vec<usize>,
     pub(super) scanned: bool,
+    pub(super) scanning: bool,
 }
 
 impl EditorForm {
@@ -159,16 +191,14 @@ impl ScanForm {
             directory_field: cx
                 .new(|cx| InputState::new(window, cx).placeholder("Choose a folder to scan")),
             depth: options.depth,
-            exclusions: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .auto_grow(2, 6)
-                    .default_value(options.exclude.join("\n"))
-            }),
+            exclude: options.exclude,
+            exclude_draft: ExclusionDraft::new("New exclusion regex", window, cx),
             preferred: options.preferred,
             candidates: Vec::new(),
             selected: Vec::new(),
             entry: Vec::new(),
             scanned: false,
+            scanning: false,
         }
     }
 
@@ -184,17 +214,10 @@ impl ScanForm {
         self.directory = Some(path);
     }
 
-    pub(super) fn options(&self, cx: &gamemanager_ui_kit::backend::App) -> ScanOptions {
+    pub(super) fn options(&self) -> ScanOptions {
         ScanOptions {
             depth: self.depth,
-            exclude: self
-                .exclusions
-                .read(cx)
-                .value()
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .map(str::to_owned)
-                .collect(),
+            exclude: self.exclude.clone(),
             preferred: self.preferred,
         }
     }

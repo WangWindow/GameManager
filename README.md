@@ -60,8 +60,9 @@ updating or removing a component. Removing UMU preserves the prefixes.
 UMU installs its managed Python automatically. **Settings > Python** shows
 its status and lets you install it separately. uv is used as the installer; it
 is not exposed as a system command or a virtual environment manager.
-The desktop shows byte progress for downloads with a known total, and an
-indeterminate bar when uv or UMU does not report a total.
+The desktop shows progress next to the install or update button. Downloads
+with a known total show byte progress; stages without a total use an
+indeterminate indicator.
 
 Data is stored under `$XDG_DATA_HOME/io.choco.gamemanager`, falling back to
 `~/.local/share/io.choco.gamemanager`:
@@ -80,6 +81,13 @@ Use **Settings > Maintenance** to change the level or open the log folder.
 `GAMEMANAGER_LOG=error|warn|info|debug|trace` overrides the level for one run,
 and `GAMEMANAGER_LOG_STDERR=1` mirrors to the terminal. Existing logs at the
 old location are left untouched.
+
+Game output is separate. Right-click a game and choose **Show launch log** to
+find its `profiles/<id>/launch.log`. With **Record launch output** enabled,
+the log appends the runner's stdout, stderr, and launch diagnostics for that
+game. An early runner failure is reported immediately. While the desktop
+stays open, it also reports later runner failures and when the UMU session
+ends. A UMU handoff or clean exit does not confirm that Wine opened the game.
 
 Removing a game removes only its library record, not its files or profile.
 Game IDs are monotonic and are never reused. Open **Settings > Profiles** to
@@ -123,7 +131,16 @@ gamemanager component update nwjs
 ```
 
 The CLI scan prints a preview only. Use the desktop to select results for
-import. In the desktop, scan depth uses a bounded minus/value/plus control.
+import. The Scan dialog combines the folder picker with depth, preferred-entry,
+and exclusion settings, then lists each discovered game with its alternative
+runners before anything is imported.
+
+Scan options are saved in **Settings > General > Scanning**. Depth uses a
+bounded minus/value/plus control, and exclusions are individual regular
+expressions matched against paths relative to the scan folder. Add or remove
+one rule at a time; an invalid or duplicate rule is rejected before it can
+reach the scanner. Changes made inside the Scan dialog apply to that scan and
+can be saved as the new defaults.
 
 An explicit cover takes priority over the NW.js package's `icon` or
 `window.icon`, followed by common names such as `cover.png`, `icon.png`, and

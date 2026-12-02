@@ -152,7 +152,9 @@ fn external_can_handle_arbitrary_non_executable_input_without_a_shell() {
         .unwrap();
     success(&output);
     let id = String::from_utf8(output.stdout).unwrap().trim().to_owned();
-    success(&command(&data).args(["launch", &id]).output().unwrap());
+    let launch = command(&data).args(["launch", &id]).output().unwrap();
+    success(&launch);
+    assert!(String::from_utf8_lossy(&launch.stdout).contains("game startup not confirmed"));
     assert_eq!(
         await_text(&temp.path().join("arguments")),
         format!(
@@ -161,6 +163,38 @@ fn external_can_handle_arbitrary_non_executable_input_without_a_shell() {
             input.display()
         )
     );
+}
+
+#[test]
+fn launcher_error_is_reported_and_its_output_stays_in_the_game_log() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let runner = temp.path().join("broken-runner");
+    executable(
+        &runner,
+        "#!/bin/sh\nprintf 'launcher problem\\n' >&2\nexit 23\n",
+    );
+    let input = temp.path().join("game.bin");
+    fs::write(&input, "game input").unwrap();
+    let added = command(&data)
+        .arg("add-external")
+        .arg(&input)
+        .arg(&runner)
+        .output()
+        .unwrap();
+    success(&added);
+    let id = String::from_utf8(added.stdout).unwrap();
+    let id = id.trim();
+
+    let launch = command(&data).args(["launch", id]).output().unwrap();
+    assert!(!launch.status.success());
+    assert!(launch.stdout.is_empty());
+    let error = String::from_utf8_lossy(&launch.stderr);
+    assert!(error.contains("exit code 23"), "{error}");
+    assert!(error.contains("launch.log"), "{error}");
+    let log = fs::read_to_string(root(&data).join("profiles").join(id).join("launch.log")).unwrap();
+    assert!(log.contains("launcher problem"), "{log}");
+    assert!(log.contains("exit code 23"), "{log}");
 }
 
 #[test]
