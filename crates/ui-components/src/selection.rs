@@ -31,7 +31,7 @@ use gamemanager_ui_kit::backend::{
 use crate::theme::{ColorExt as _, active};
 
 pub use gamemanager_ui_kit::backend::component::slider::{
-    SliderEvent, SliderScale, SliderState, SliderValue,
+    SliderEvent, SliderState, SliderValue, ValueMapping,
 };
 
 type BoolHandler = Rc<dyn Fn(&bool, &mut Window, &mut gpui::App)>;

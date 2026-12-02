@@ -9,6 +9,7 @@ license.workspace = true
 gpui-kit = { workspace = true, default-features = false, features = [
     "component",
     "assets",
+    "gpui-pre",
 ] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
