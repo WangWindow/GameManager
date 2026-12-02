@@ -13,8 +13,34 @@ file schema or integrating with an installed Bottles instance.
   and `drive_c`.
 - Prefix creation, repair, `winecfg`, and running a selected Windows program
   already run through UMU.
+- Named prefixes can be created and listed, but cannot yet be deleted in
+  GameManager. Repair runs `wineboot`; it is not a settings editor.
 - There is no per-prefix configuration yet. Every launch currently inherits the
   host environment except for the keys that UMU and the sandbox explicitly set.
+
+## Planned: named prefix lifecycle
+
+Part of the game library and components stage. Keep the existing default prefix
+and do not change Proton or Steam Runtime management.
+
+- **Create and inspect:** Keep named prefix creation and list each prefix's
+  path, readiness, and linked games. A prefix with no linked games is not
+  necessarily idle.
+- **Update:** Edit prefix settings separately from repair. Keep the stored ID
+  and directory stable; saving settings must not run `wineboot`.
+- **Delete:** Only allow explicit deletion of managed, named prefixes. Block
+  deletion if a game references the prefix or a known game or Wine tool is
+  still using it. Recheck those conditions during deletion, not just when
+  rendering the button. The confirmation shows the prefix path and warns that
+  its registry, `drive_c`, and any saves inside it will be permanently removed.
+  Do not delete a symlink target, shared runtime, or per-game profile. Do not
+  reassign games to the default prefix automatically.
+
+Verify with temporary prefixes: linked and known-running prefixes cannot be
+deleted; deleting an unlinked, idle prefix leaves the default prefix, shared
+runtime, and game profiles unchanged. A detached process cannot always be
+detected, so the UI must not claim a prefix is safe merely because no process
+was observed.
 
 ## Proposed model
 
@@ -43,8 +69,9 @@ migration. Missing configuration means today's behavior.
 Highest priority wins:
 
 1. Sandbox isolation keys: `HOME`, `XDG_*`, `TMPDIR`, DXVK/Proton log paths.
-2. UMU engine keys: `WINEPREFIX`, `GAMEID`, `UMU_FOLDERS_PATH`, and pinned
-   `PROTONPATH`/`PROTON_VERB`.
+2. UMU engine keys: `WINEPREFIX`, `GAMEID`, and `UMU_FOLDERS_PATH`.
+   `PROTONPATH` and `PROTON_VERB` are reserved; GameManager leaves their
+   selection to UMU.
 3. Per-prefix overrides from `wine-prefixes.toml`.
 4. Optional future preset such as Gaming or Application.
 5. Inherited host environment.
