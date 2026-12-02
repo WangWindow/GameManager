@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1] - 2026-12-02
+
+- chore(release): prepare 0.11.1 with gpui-kit 0.12 (d84c4a2)
+- docs: shorten the README to setup and essentials (1a50a52)
+- fix(ci): install Fontconfig headers for release builds (ba5ad50)
+
+
 ## [0.11.0] - 2026-12-02
 
 - fix(release): read inherited workspace version (61b825a)
