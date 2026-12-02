@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.11.0] - 2026-12-02
+
+- fix(release): read inherited workspace version (61b825a)
+- feat: improve scan editing, launch feedback, and notifications (be57217)
+- feat: complete game library and plugin workspace improvements (85edda5)
+- feat(profiles): manage preserved profiles after game removal (776a7a9)
+- fix(log): compact and align diagnostic records (8c74f2f)
+- style(ui): simplify the button radius fallback (1201333)
+- fix(ui): use style-specific button radii (167749d)
+- docs(ui): clarify shared surfaces and switch fallback colors (9f192cc)
+- docs: document entry pickers, cover discovery, and the Wine roadmap (f4c2ae0)
+- fix(ui): name the scan depth callback type (26462ec)
+- fix(ui): differentiate control styles and switch contrast (bb6113f)
+- feat(scan): discover NW.js package icons and fallback covers (32fa82d)
+- feat(ui): use a bounded stepper for scan depth (f2ef673)
+- fix(editor): preserve selected files when adding a game (cf5272b)
+- docs: describe the workspace boundaries and desktop usage (a8e828a)
+- feat(cli): rebuild the binary on the application API (4094f83)
+- feat(ui): rebuild the desktop with a reusable component library (a9ca2ff)
+- feat(api): add typed application service and library storage (2fe6fcc)
+- feat(plugin): add runner and shared runtime plugins (e1f5c97)
+- feat(core): add domain, configuration, logging, and sandbox crates (75e186f)
+
+
 ## [0.10.4] - 2026-10-20
 
 - chore(release): 0.10.4 (5a180c7)
