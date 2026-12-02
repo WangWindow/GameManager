@@ -1,5 +1,6 @@
 //! NW.js command preparation and HTML wrapper packages.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt as _;
@@ -9,18 +10,13 @@ use std::process::Command;
 
 use tempfile::NamedTempFile;
 
-use crate::args;
-use crate::component;
-use gamemanager_core::Component;
 use gamemanager_core::NwjsEntry;
-use gamemanager_core::{Game, invalid};
+use gamemanager_core::{Component, Game, invalid};
 use gamemanager_sandbox::LaunchContext;
 
-pub(super) fn prepare(
-    game: &Game,
-    entry: &NwjsEntry,
-    context: &LaunchContext,
-) -> io::Result<Command> {
+use crate::component;
+
+pub fn prepare(game: &Game, entry: &NwjsEntry, context: &LaunchContext) -> io::Result<Command> {
     // Chromium appends this singleton socket beneath TMPDIR. Linux sockaddr_un
     // allows 108 bytes including the terminating NUL.
     let temporary = context.profile.join("tmp");
@@ -29,7 +25,7 @@ pub(super) fn prepare(
             "NW.js temporary path is too long for a Unix socket; use a shorter XDG_DATA_HOME",
         ));
     }
-    component::require(Component::Nwjs, &context.root)?;
+    component::require(&context.root)?;
     let app = match entry {
         NwjsEntry::Package { root } => root.clone(),
         NwjsEntry::Html { document } => html_package(game, document, &context.profile)?,
@@ -41,16 +37,22 @@ pub(super) fn prepare(
     fs::create_dir_all(&data)?;
     fs::create_dir_all(&crashes)?;
     command
-        .arg(args::path_argument("--user-data-dir=", &data))
-        .arg(args::path_argument("--crash-dumps-dir=", &crashes))
+        .arg(path_argument("--user-data-dir=", &data))
+        .arg(path_argument("--crash-dumps-dir=", &crashes))
         .env("BREAKPAD_DUMP_LOCATION", crashes);
     Ok(command)
+}
+
+fn path_argument(prefix: &str, path: &Path) -> OsString {
+    let mut value = OsString::from(prefix);
+    value.push(path);
+    value
 }
 
 /// A real package preserves Node access for standalone HTML and RPG Maker.
 /// Only the app-owned profile is modified. The game tree is referenced by a
 /// symlink, not copied or made read-only.
-pub(super) fn html_package(game: &Game, document: &Path, profile: &Path) -> io::Result<PathBuf> {
+fn html_package(game: &Game, document: &Path, profile: &Path) -> io::Result<PathBuf> {
     let relative = document
         .strip_prefix(&game.root)
         .map_err(|_| invalid("HTML entry is outside its game directory"))?;
@@ -89,4 +91,17 @@ pub(super) fn html_package(game: &Game, document: &Path, profile: &Path) -> io::
     file.persist(wrapper.join("package.json"))
         .map_err(|error| error.error)?;
     Ok(wrapper)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefixed_path_arguments_are_os_strings() {
+        assert_eq!(
+            path_argument("--user-data-dir=", Path::new("/profile")),
+            OsString::from("--user-data-dir=/profile")
+        );
+    }
 }

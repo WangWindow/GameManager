@@ -4,7 +4,7 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Style {
     #[default]
-    ShadcnBase,
+    Base,
     Fluent,
     GitHub,
 }
@@ -133,7 +133,7 @@ impl DesignTokens {
                 group_header: GroupHeader::Above,
                 card_shadow: false,
             },
-            Style::ShadcnBase => Self {
+            Style::Base => Self {
                 radius: Radius {
                     small: 4.0,
                     control: 8.0,
@@ -204,32 +204,32 @@ mod tests {
     #[test]
     fn presets_change_more_than_color() {
         let fluent = DesignTokens::for_style(Style::Fluent);
-        let shadcn = DesignTokens::for_style(Style::ShadcnBase);
+        let base = DesignTokens::for_style(Style::Base);
         let github = DesignTokens::for_style(Style::GitHub);
-        assert_ne!(fluent.radius.control, shadcn.radius.control);
-        assert_ne!(fluent.radius.card, shadcn.radius.card);
-        assert_ne!(fluent.control_height, shadcn.control_height);
-        assert_ne!(fluent.card_shadow, shadcn.card_shadow);
-        assert!(shadcn.text.subtitle > fluent.text.subtitle);
+        assert_ne!(fluent.radius.control, base.radius.control);
+        assert_ne!(fluent.radius.card, base.radius.card);
+        assert_ne!(fluent.control_height, base.control_height);
+        assert_ne!(fluent.card_shadow, base.card_shadow);
+        assert!(base.text.subtitle > fluent.text.subtitle);
         assert_ne!(github.radius.card, fluent.radius.card);
     }
 
     #[test]
     fn presets_change_control_treatment_and_density() {
         let fluent = DesignTokens::for_style(Style::Fluent);
-        let shadcn = DesignTokens::for_style(Style::ShadcnBase);
+        let base = DesignTokens::for_style(Style::Base);
         let github = DesignTokens::for_style(Style::GitHub);
 
-        assert_ne!(fluent.switch, shadcn.switch);
-        assert_ne!(shadcn.switch, github.switch);
-        assert_ne!(fluent.button_radius, shadcn.button_radius);
+        assert_ne!(fluent.switch, base.switch);
+        assert_ne!(base.switch, github.switch);
+        assert_ne!(fluent.button_radius, base.button_radius);
         assert_ne!(fluent.button_radius, github.button_radius);
-        assert_ne!(fluent.card_padding, shadcn.card_padding);
+        assert_ne!(fluent.card_padding, base.card_padding);
         assert_ne!(fluent.card_padding, github.card_padding);
-        assert_ne!(fluent.row_padding_y, shadcn.row_padding_y);
+        assert_ne!(fluent.row_padding_y, base.row_padding_y);
         assert_ne!(fluent.row_padding_y, github.row_padding_y);
         assert_eq!(fluent.group_header, GroupHeader::Above);
-        assert_eq!(shadcn.group_header, GroupHeader::Above);
+        assert_eq!(base.group_header, GroupHeader::Above);
         assert_eq!(github.group_header, GroupHeader::Inset);
     }
 }

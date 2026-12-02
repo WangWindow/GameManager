@@ -1,22 +1,24 @@
-//! Settings dialog: general preferences, components, Python, and maintenance.
+//! Settings dialog: general preferences, components, Python, profiles, and maintenance.
 
 use gamemanager_ui_kit::backend as gpui;
 use gamemanager_ui_kit::backend::assets::IconName;
-use gamemanager_ui_kit::backend::component::{Icon, StyledExt as _};
+use gamemanager_ui_kit::backend::component::{Icon, Sizable as _, StyledExt as _};
 use gamemanager_ui_kit::backend::prelude::FluentBuilder as _;
 use gamemanager_ui_kit::backend::{
     AnyElement, Entity, IntoElement, ParentElement as _, Styled as _, Window, px,
 };
 
 use gamemanager_api::{
-    DesignSystem, Level, LibrarySort, LibraryView, RunnerKind, ScanOptions, ThemePreference,
+    DesignSystem, Level, LibrarySort, LibraryView, ProfileSummary, RunnerKind, ScanOptions,
+    ThemePreference,
 };
 use gamemanager_ui_components::composition::scroll_area;
 use gamemanager_ui_components::form_controls::NativeSelect;
 use gamemanager_ui_components::selection::Switch;
 use gamemanager_ui_components::theme::{ColorExt, UiTheme};
 use gamemanager_ui_components::{
-    AppButton, Tone, badge, hint, setting_row as row, settings_group as group,
+    AppButton, SectionHeader, Spinner, Tone, badge, empty_state, hint, icon_tile, info_callout,
+    setting_row as row, settings_group as group,
 };
 
 use super::components::components_content;
@@ -36,6 +38,7 @@ pub(super) fn settings_content(
         SettingsTab::General => general_tab(app, view, theme),
         SettingsTab::Components => components_content(app, view, theme),
         SettingsTab::Python => python_content(app, view, theme),
+        SettingsTab::Profiles => profiles_tab(app, view, theme),
         SettingsTab::Maintenance => maintenance_tab(app, view, theme),
     };
     gpui::div()
@@ -58,6 +61,7 @@ fn tab_bar(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyElement
         (SettingsTab::General, IconName::Settings2, "General"),
         (SettingsTab::Components, IconName::Component, "Components"),
         (SettingsTab::Python, IconName::Terminal, "Python"),
+        (SettingsTab::Profiles, IconName::FolderLock, "Profiles"),
         (SettingsTab::Maintenance, IconName::Wrench, "Maintenance"),
     ];
     let mut bar = gpui::div()
@@ -81,10 +85,9 @@ fn tab_bar(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyElement
                 .when(app.settings_tab == tab, |button| button.secondary())
                 .when(app.settings_tab != tab, |button| button.ghost())
                 .disabled(app.busy())
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     entity.update(cx, |this, cx| {
-                        this.settings_tab = tab;
-                        cx.notify();
+                        this.select_settings_tab(tab, window, cx);
                     });
                 }),
         );
@@ -308,6 +311,366 @@ fn general_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEle
         .into_any_element()
 }
 
+fn profiles_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyElement {
+    let mut page = gpui::div()
+        .v_flex()
+        .w_full()
+        .gap(px(14.0))
+        .child(profiles_header(app, view, theme));
+    let error = app.profiles.error.clone();
+
+    if app.profiles.pending && !app.profiles.loaded {
+        return page.child(profiles_loading(theme)).into_any_element();
+    }
+    if let Some(error) = error {
+        page = page.child(profiles_error(theme, app, view, error));
+        if !app.profiles.loaded {
+            return page.into_any_element();
+        }
+    }
+    if !app.profiles.loaded {
+        return page
+            .child(empty_state(
+                theme,
+                IconName::FolderLock,
+                "Profiles not loaded",
+                "Reload to read the game profiles stored in your data directory.",
+                Some(
+                    reload_profiles_button(app, view, "profiles-reload-idle", "Reload")
+                        .into_any_element(),
+                ),
+            ))
+            .into_any_element();
+    }
+    if app.profiles.items.is_empty() {
+        return page
+            .child(empty_state(
+                theme,
+                IconName::FolderLock,
+                "No profiles yet",
+                "Game profiles, including unused save folders, will appear here.",
+                Some(
+                    reload_profiles_button(app, view, "profiles-reload-empty", "Reload")
+                        .into_any_element(),
+                ),
+            ))
+            .into_any_element();
+    }
+
+    let active: Vec<_> = app
+        .profiles
+        .items
+        .iter()
+        .filter(|profile| profile.game_title.is_some())
+        .collect();
+    let unused: Vec<_> = app
+        .profiles
+        .items
+        .iter()
+        .filter(|profile| profile.game_title.is_none())
+        .collect();
+    let active_total = active.len();
+    let unused_total = unused.len();
+    let mut active_rows = Vec::new();
+    if active.is_empty() {
+        active_rows.push(profile_empty_row(theme, "No profiles are in use."));
+    } else {
+        for profile in active {
+            active_rows.push(profile_row(app, view, theme, profile));
+        }
+    }
+    let mut unused_rows = Vec::new();
+    if unused.is_empty() {
+        unused_rows.push(profile_empty_row(
+            theme,
+            "No unused profiles. Removing a game leaves its profile here.",
+        ));
+    } else {
+        for profile in unused {
+            unused_rows.push(profile_row(app, view, theme, profile));
+        }
+    }
+
+    let mut summary = gpui::div()
+        .h_flex()
+        .flex_wrap()
+        .w_full()
+        .items_center()
+        .gap(px(6.0))
+        .child(badge(theme, Tone::Accent, format!("{active_total} in use")))
+        .child(badge(
+            theme,
+            Tone::Warning,
+            format!("{unused_total} unused"),
+        ));
+    if app.profiles.pending {
+        summary = summary.child(hint(theme, "Updating sizes…"));
+    }
+    page = page.child(summary).child(group(
+        theme,
+        format!("In use · {active_total}"),
+        active_rows,
+    ));
+    if unused_total > 0 {
+        page = page.child(info_callout(
+            theme,
+            Tone::Warning,
+            "Unused profiles are left behind after a game is removed. Deleting one permanently removes its saves and cannot be undone.",
+        ));
+    }
+    page.child(group(
+        theme,
+        format!("Unused · {unused_total}"),
+        unused_rows,
+    ))
+    .into_any_element()
+}
+
+fn profiles_header(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyElement {
+    let reload = reload_profiles_button(app, view, "profiles-reload", "Reload");
+    let mut action = gpui::div().h_flex().items_center().gap(px(8.0));
+    if app.profiles.pending && app.profiles.loaded {
+        action = action.child(Spinner::new().small().color(theme.color.accent.hsla()));
+    }
+    SectionHeader::new("Profiles")
+        .description("Saved game data for active and unused profiles. Close running games before deleting anything.")
+        .action(action.child(reload))
+        .into_any_element()
+}
+
+fn reload_profiles_button(
+    app: &Desktop,
+    view: &Entity<Desktop>,
+    id: &'static str,
+    label: &'static str,
+) -> AppButton {
+    let entity = view.clone();
+    AppButton::new(id)
+        .label(label)
+        .icon(IconName::RefreshCw)
+        .small()
+        .outline()
+        .disabled(app.profiles.pending)
+        .tooltip(if app.profiles.pending {
+            "Reading profiles…"
+        } else {
+            "Reload profile list"
+        })
+        .on_click(move |_, window, cx| {
+            entity.update(cx, |this, cx| this.load_profiles(window, cx));
+        })
+}
+
+fn profiles_loading(theme: &UiTheme) -> AnyElement {
+    gpui::div()
+        .w_full()
+        .rounded(px(theme.radius.card))
+        .border_1()
+        .border_dashed()
+        .border_color(theme.color.border.hsla())
+        .child(
+            gpui::div()
+                .v_flex()
+                .w_full()
+                .items_center()
+                .justify_center()
+                .gap(px(8.0))
+                .py(px(48.0))
+                .child(Spinner::new().small().color(theme.color.accent.hsla()))
+                .child(
+                    gpui::div()
+                        .text_size(px(theme.text.subtitle))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.color.text.hsla())
+                        .child("Reading profiles…"),
+                )
+                .child(hint(
+                    theme,
+                    "Apparent sizes can take a moment for large profiles.",
+                )),
+        )
+        .into_any_element()
+}
+
+fn profiles_error(
+    theme: &UiTheme,
+    app: &Desktop,
+    view: &Entity<Desktop>,
+    message: String,
+) -> AnyElement {
+    let retry = reload_profiles_button(app, view, "profiles-retry", "Retry");
+    gpui::div()
+        .v_flex()
+        .w_full()
+        .gap(px(8.0))
+        .child(info_callout(theme, Tone::Danger, message))
+        .child(gpui::div().h_flex().justify_end().child(retry))
+        .into_any_element()
+}
+
+fn profile_row(
+    app: &Desktop,
+    view: &Entity<Desktop>,
+    theme: &UiTheme,
+    profile: &ProfileSummary,
+) -> AnyElement {
+    let active = profile.game_title.is_some();
+    let title = profile
+        .game_title
+        .as_deref()
+        .filter(|title| !title.trim().is_empty())
+        .map_or_else(|| format!("Profile {}", profile.id), str::to_owned);
+    let mut meta = gpui::div()
+        .h_flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(badge(
+            theme,
+            if active { Tone::Accent } else { Tone::Warning },
+            if active { "In use" } else { "Unused" },
+        ))
+        .child(hint(theme, format!("Profile {}", profile.id)));
+    if !profile.exists {
+        meta = meta.child(badge(theme, Tone::Neutral, "Folder unavailable"));
+    }
+
+    let directory = profile.directory.clone();
+    let reveal = AppButton::new(("profile-reveal", profile.id))
+        .icon(IconName::FolderOpen)
+        .small()
+        .tooltip(if profile.exists {
+            "Show profile folder"
+        } else {
+            "Profile folder is not available"
+        })
+        .aria_label(format!("Show profile folder for {}", profile.id))
+        .disabled(!profile.exists)
+        .on_click(move |_, _, cx| cx.reveal_path(&directory));
+    let delete_entity = view.clone();
+    let id = profile.id;
+    let delete = (!active).then(|| {
+        AppButton::new(("profile-delete", id))
+            .label("Delete")
+            .icon(IconName::Trash)
+            .small()
+            .danger()
+            .tooltip("Delete this unused profile and its saves")
+            .aria_label(format!("Delete unused profile {id}"))
+            .disabled(app.busy() || app.profiles.pending || !profile.exists)
+            .on_click(move |_, window, cx| {
+                delete_entity.update(cx, |this, cx| {
+                    this.delete_unused_profile(id, window, cx);
+                });
+            })
+    });
+    gpui::div()
+        .h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(12.0))
+        .px(px(theme.space.md))
+        .py(theme.row_padding_y)
+        .child(icon_tile(
+            theme,
+            if active {
+                IconName::Gamepad2
+            } else {
+                IconName::Archive
+            },
+            if active { Tone::Accent } else { Tone::Warning },
+            38.0,
+        ))
+        .child(
+            gpui::div()
+                .v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(3.0))
+                .child(
+                    gpui::div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            gpui::div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(theme.text.body))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme.color.text.hsla())
+                                .child(title),
+                        )
+                        .child(gpui::div().flex_shrink_0().child(meta)),
+                )
+                .child(
+                    gpui::div()
+                        .w_full()
+                        .truncate()
+                        .text_size(px(theme.text.caption))
+                        .text_color(theme.color.text_tertiary.hsla())
+                        .child(profile.directory.display().to_string()),
+                ),
+        )
+        .child(
+            gpui::div()
+                .v_flex()
+                .items_end()
+                .gap(px(1.0))
+                .flex_shrink_0()
+                .child(
+                    gpui::div()
+                        .text_size(px(theme.text.label))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.color.text_secondary.hsla())
+                        .child(format_profile_size(profile.bytes)),
+                )
+                .child(hint(theme, "Apparent size")),
+        )
+        .child(
+            gpui::div()
+                .h_flex()
+                .items_center()
+                .gap(px(4.0))
+                .flex_shrink_0()
+                .child(reveal)
+                .when_some(delete, |this, delete| this.child(delete)),
+        )
+        .into_any_element()
+}
+
+fn profile_empty_row(theme: &UiTheme, message: &'static str) -> AnyElement {
+    gpui::div()
+        .px(px(theme.space.md))
+        .py(theme.row_padding_y)
+        .text_size(px(theme.text.label))
+        .text_color(theme.color.text_tertiary.hsla())
+        .child(message)
+        .into_any_element()
+}
+
+/// Formats an apparent profile size for a compact row.
+pub(super) fn format_profile_size(bytes: Option<u64>) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let Some(bytes) = bytes else {
+        return "Size unavailable".into();
+    };
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if value < 10.0 {
+        format!("{value:.1} {}", UNITS[unit])
+    } else {
+        format!("{value:.0} {}", UNITS[unit])
+    }
+}
+
 fn maintenance_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyElement {
     let busy = app.busy();
     let storage = group(
@@ -348,54 +711,6 @@ fn maintenance_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> An
             ),
         ],
     );
-
-    let mut orphan_rows = Vec::new();
-    if app.orphan_profiles.is_empty() {
-        orphan_rows.push(row(
-            theme,
-            "No unused profiles",
-            Some("Profiles in use are kept with their games"),
-            gpui::div(),
-        ));
-    } else {
-        for profile in &app.orphan_profiles {
-            let delete_entity = view.clone();
-            let directory = profile.directory.clone();
-            let id = profile.id;
-            orphan_rows.push(row(
-                theme,
-                format!("Profile {id}"),
-                Some(profile.directory.display().to_string()),
-                gpui::div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(
-                        AppButton::new(("orphan-reveal", id))
-                            .icon(IconName::FolderOpen)
-                            .small()
-                            .outline()
-                            .tooltip("Show profile folder")
-                            .on_click(move |_, _, cx| cx.reveal_path(&directory)),
-                    )
-                    .child(
-                        AppButton::new(("orphan-delete", id))
-                            .label("Delete")
-                            .icon(IconName::Trash)
-                            .small()
-                            .danger()
-                            .tooltip("Delete this profile and its saves")
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                delete_entity.update(cx, |this, cx| {
-                                    this.delete_orphan_profile(id, window, cx);
-                                });
-                            }),
-                    ),
-            ));
-        }
-    }
-    let profiles = group(theme, "Unused profiles", orphan_rows);
 
     let mut levels = gpui::div().h_flex().gap(px(3.0));
     for (index, level) in Level::ALL.into_iter().enumerate() {
@@ -511,7 +826,6 @@ fn maintenance_tab(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> An
         .w_full()
         .gap(px(14.0))
         .child(storage)
-        .child(profiles)
         .child(diagnostics)
         .child(reset)
         .child(about)

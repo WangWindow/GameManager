@@ -12,8 +12,8 @@ sudo apt install build-essential pkg-config libxkbcommon-dev
 cargo run --release
 ```
 
-In **Settings > General**, choose a **Control style** (Shadcn Base, Fluent,
-or GitHub) and a **Color theme** independently. Shadcn Base with Neutral Dark
+In **Settings > General**, choose a **Control style** (Base, Fluent,
+or GitHub) and a **Color theme** independently. Base with Neutral Dark
 is the default. Neutral Light, Catppuccin Mocha and Latte, and GitHub Dark and
 Light are also available. Earlier `light` and `dark` preferences map to their
 Neutral variants; the old `system` preference maps to Neutral Dark.
@@ -27,9 +27,15 @@ Neutral variants; the old `system` preference maps to Neutral Dark.
 | UMU | Windows executable |
 | External | Arbitrary regular file plus a custom command |
 
-The entry field offers two picker actions: choose a game file, or choose an
-NW.js package folder. File and directory selection are separate because the
-Wayland portal enters directory mode when both are requested.
+The entry field offers separate file and folder pickers because the Wayland
+portal cannot combine those modes. A valid NW.js package is recognized from
+its folder or `package.json`; selecting a standalone HTML file uses that file
+as the entry.
+
+You can also drag one or more game files or NW.js package folders from your
+file manager onto the library. Supported entries are added without launching
+them. The result reports duplicates and skipped paths. Use **Scan** for an
+ordinary folder containing multiple games.
 
 Choose External explicitly when the built-in runners do not cover a game.
 Arguments are literal, one per line. `${game_path}` and `${game_name}` are
@@ -76,10 +82,13 @@ and `GAMEMANAGER_LOG_STDERR=1` mirrors to the terminal. Existing logs at the
 old location are left untouched.
 
 Removing a game removes only its library record, not its files or profile.
-Game IDs are monotonic and are never reused, so a new import may receive a
-higher ID than the number of visible games. Unused profile directories remain
-on disk; review and delete them explicitly in **Settings > Maintenance >
-Unused profiles**.
+Game IDs are monotonic and are never reused. Open **Settings > Profiles** to
+review associated and unused profiles, their paths, and their file sizes.
+Sizes are sums of regular-file lengths, excluding symbolic links, rather
+than allocated disk space. You can open existing profile folders. Only unused
+profiles can be deleted, and deletion permanently removes their saves after
+confirmation. Close the game before deleting a profile it previously used.
+
 Windows games assigned to the same prefix share its registry and installed
 Windows components; per-game HOME/XDG/temp data remains separate. Older
 `profiles/<id>/wine` directories from previous releases are left untouched but
@@ -116,9 +125,11 @@ gamemanager component update nwjs
 The CLI scan prints a preview only. Use the desktop to select results for
 import. In the desktop, scan depth uses a bounded minus/value/plus control.
 
-NW.js covers come from an explicit cover, the package's `icon` or
-`window.icon` field, then common names such as `cover.png`, `icon.png`, and
-`logo.webp` in the root and usual asset folders. Discovery never recurses or
-follows a path outside the game directory.
+An explicit cover takes priority over the NW.js package's `icon` or
+`window.icon`, followed by common names such as `cover.png`, `icon.png`, and
+`logo.webp` in the game root and usual asset folders. Discovery never
+recurses. As a last resort for UMU games, GameManager extracts an embedded icon
+from Windows executables up to 64 MiB without running them. Generated icons are
+rebuildable under `cache/exe-icons/` in the application data directory.
 
 [MIT License](LICENSE).

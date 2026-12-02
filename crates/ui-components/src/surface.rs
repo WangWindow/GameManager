@@ -147,7 +147,7 @@ impl RenderOnce for Card {
 
 /// The default outline for a card-like surface.
 ///
-/// Fluent keeps the edge quieter than the content; shadcn and GitHub use the
+/// Fluent keeps the edge quieter than the content; Base and GitHub use the
 /// regular border because their cards are either elevated or markedly compact.
 fn surface_border(theme: &UiTheme, selected: bool) -> Hsla {
     if selected {
@@ -155,7 +155,7 @@ fn surface_border(theme: &UiTheme, selected: bool) -> Hsla {
     }
     match theme.style {
         Style::Fluent => theme.color.border_subtle.hsla(),
-        Style::ShadcnBase | Style::GitHub => theme.color.border.hsla(),
+        Style::Base | Style::GitHub => theme.color.border.hsla(),
     }
 }
 

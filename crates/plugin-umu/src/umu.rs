@@ -5,10 +5,12 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
-use crate::component;
 use gamemanager_core::{Component, Game};
 use gamemanager_log as logging;
 use gamemanager_sandbox::LaunchContext;
+
+use crate::component;
+use crate::wine;
 
 /// Environment variables that would change UMU's selected Proton or runtime.
 const INHERITED_KEYS: [&str; 12] = [
@@ -31,12 +33,7 @@ const INHERITED_KEYS: [&str; 12] = [
 /// The shared Proton runtime directory is created on demand, and inherited
 /// launch variables are removed before the required values are set so a caller
 /// can never redirect UMU to another Proton or runtime.
-pub(super) fn launcher(
-    root: &Path,
-    prefix: &Path,
-    program: &Path,
-    gameid: &str,
-) -> io::Result<Command> {
+pub fn launcher(root: &Path, prefix: &Path, program: &Path, gameid: &str) -> io::Result<Command> {
     let directory = Component::Umu.directory(root);
     let shared = directory.join("runtime");
     fs::create_dir_all(&shared)?;
@@ -55,9 +52,9 @@ pub(super) fn launcher(
     Ok(command)
 }
 
-pub(super) fn prepare(game: &Game, context: &LaunchContext) -> io::Result<Command> {
-    component::require(Component::Umu, &context.root)?;
-    if !crate::wine::prefix_ready(&context.wine_prefix) {
+pub fn prepare(game: &Game, context: &LaunchContext) -> io::Result<Command> {
+    component::require(&context.root)?;
+    if !wine::prefix_ready(&context.wine_prefix) {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "the selected Wine prefix is not ready; create it in Settings > Components > UMU",

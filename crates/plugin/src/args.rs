@@ -1,16 +1,9 @@
-//! Command argument construction and placeholder interpolation.
+//! Command argument placeholder interpolation.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::path::Path;
 
 use gamemanager_core::Game;
-
-pub(super) fn path_argument(prefix: &str, path: &Path) -> OsString {
-    let mut value = OsString::from(prefix);
-    value.push(path);
-    value
-}
 
 /// Substitutes once inside each argument, preserving non-UTF-8 input bytes.
 pub(super) fn interpolate(argument: &str, game: &Game) -> OsString {
@@ -85,14 +78,6 @@ mod tests {
         assert_eq!(
             interpolate("${game_path}", &game).into_vec(),
             b"/game/\xff".to_vec()
-        );
-    }
-
-    #[test]
-    fn prefixed_path_arguments_are_os_strings() {
-        assert_eq!(
-            path_argument("--user-data-dir=", Path::new("/profile")),
-            OsString::from("--user-data-dir=/profile")
         );
     }
 }

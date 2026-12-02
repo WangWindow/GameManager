@@ -8,10 +8,13 @@ use gamemanager_ui_kit::backend::{AppContext as _, Entity, PathPromptOptions};
 use gamemanager_api::{GameDraft, GameSummary, RunnerKind, ScanCandidate, ScanOptions};
 
 /// Wayland's file chooser exposes file and directory selection as separate modes.
+///
+/// Both picks feed the same entry field; the application detects the launch
+/// target from the resulting path, so there is no package-specific mode.
 #[derive(Clone, Copy)]
 pub(super) enum EntryPick {
     File,
-    PackageDirectory,
+    Folder,
 }
 
 impl EntryPick {
@@ -23,7 +26,7 @@ impl EntryPick {
             multiple: false,
             prompt: Some(match self {
                 Self::File => "Choose game file".into(),
-                Self::PackageDirectory => "Choose package folder".into(),
+                Self::Folder => "Choose game folder".into(),
             }),
         }
     }
@@ -86,7 +89,7 @@ impl EditorForm {
                         game.map(|game| game.entry.to_string_lossy().into_owned())
                             .unwrap_or_default(),
                     )
-                    .placeholder("Executable, script, package, HTML, or input file")
+                    .placeholder("Executable, script, HTML, folder, or input file")
             }),
             root: cx.new(|cx| {
                 InputState::new(window, cx)

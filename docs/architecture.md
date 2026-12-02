@@ -18,6 +18,10 @@ gamemanager (binary and CLI)
     ├── gamemanager-api
     ├── gamemanager-config
     ├── gamemanager-plugin
+    │   ├── gamemanager-plugin-nwjs
+    │   ├── gamemanager-plugin-umu → gamemanager-plugin-python
+    │   ├── gamemanager-plugin-python
+    │   └── gamemanager-plugin-utils (also used by all three plugins)
     └── gamemanager-sandbox
 ```
 
@@ -26,7 +30,7 @@ gamemanager-core        domain records and runner value objects
 gamemanager-log         leveled file logger and stderr mirror
 gamemanager-config      paths, preferences, scan defaults, pinned runtime specs
 gamemanager-sandbox     per-game profile directories and environment
-gamemanager-plugin      runner trait, registry, component installation
+gamemanager-plugin      runner trait, registry, component lifecycle dispatch
 gamemanager-api         Message, Event, Context, and owned view models
 gamemanager-app         Service: implements Context and owns persistence/scanning
 gamemanager-ui-kit      GPUI facade, embedded assets, and builder utilities
@@ -67,10 +71,12 @@ Snapshot
 AddGame(GameDraft)
 UpdateGame { id, draft }
 RemoveGame { id }
+ListProfiles
 RemoveOrphanProfile { id }
 Launch { id }
 Scan(ScanRequest)
 Import(Vec<ScanSelection>)
+ImportPaths(Vec<PathBuf>)
 Component { component, action }
 PrepareWine
 PrepareWinePrefix { id }
@@ -81,9 +87,10 @@ SavePreferences(Preferences)
 ```
 
 `Event` is the matching response vocabulary: `Snapshot`, `GameSaved`,
-`GameRemoved`, `OrphanProfileRemoved`, `Launched`, `Scanned`, `Imported`,
-`ComponentChanged`, `WinePrepared`, `WinePrefixPrepared`, `WineToolStarted`,
-`PythonInstalled`, `LogCleared`, and `PreferencesSaved`.
+`GameRemoved`, `ProfilesListed`, `OrphanProfileRemoved`, `Launched`,
+`Scanned`, `Imported`, `PathsImported`, `ComponentChanged`, `WinePrepared`,
+`WinePrefixPrepared`, `WineToolStarted`, `PythonInstalled`, `LogCleared`, and
+`PreferencesSaved`.
 
 The controller in `gamemanager-ui::shell` runs each message on a background
 task and posts the result back to the GPUI entity. The CLI runs the same
@@ -92,10 +99,17 @@ launch out of render callbacks. Runtime installation can emit byte counts for
 each archive and indeterminate progress for stages such as extraction. The
 message still has exactly one final result.
 
+Native file drops send all selected paths in one `ImportPaths` request. The
+service detects direct entries and publishes the recognized subset in one
+library transaction. Dropping an ordinary folder does not start a scan.
+
 The API uses owned view models (`Snapshot`, `GameSummary`, `GameDraft`,
-`ScanCandidate`, `ScanEntry`) so the UI never reads `library.toml`, resolves
-covers, inspects component directories, or decides whether a runner is ready.
+`ProfileSummary`, `ScanCandidate`, `ScanEntry`) so the UI never reads
+`library.toml`, resolves covers, inspects component directories, or decides
+whether a runner is ready.
 `needs_setup` and `cover_image` are computed by the application service.
+Resolving a cover may populate the rebuildable `cache/exe-icons/` directory
+from a Windows executable. This does not change the library or the game.
 
 ## Data flow
 
@@ -113,9 +127,11 @@ GPUI view ──Message──► Service::dispatch
 The library snapshot is the only persisted application state. It is published
 atomically under a lock. Game profiles and shared runtimes are separate trees;
 removing a library record never removes either. Game IDs are monotonic and
-never reused; directories without a current game are listed as unused profiles
-and require explicit deletion. UMU games point to the default Wine prefix or a
-named prefix, while HOME/XDG/temp stay per game. A snapshot
+never reused. `ListProfiles` lists associated and unused profiles and measures
+regular-file sizes without following symlinks. Normal library snapshots do
+not walk profile contents. Deletion requires confirmation and rechecks that
+the profile is unused under the library lock. UMU games point to the default
+Wine prefix or a named prefix, while HOME/XDG/temp stay per game. A snapshot
 without a prefix field still selects the original default prefix. Wine
 prefixes are created explicitly; launch never creates a hidden per-game
 Wine tree or falls back to another prefix. Named prefixes are stored outside
@@ -153,8 +169,41 @@ pub trait Runner: Send + Sync {
 The built-in implementations cover Native, NW.js, UMU, and External. The
 `Registry` selects one by `game.target.kind()`, applies arguments and profile
 environment once, then spawns a reaper thread. A new built-in runner needs a
-`RunnerKind` variant, a target shape in `core`, and a registry entry; it does
-not touch the UI.
+`RunnerKind` variant, a target shape in `core`, and a registry entry. The UI
+may need a label or icon, but does not own the runner's launch logic.
+
+### Plugin boundaries
+
+Keep plugin registration and component lifecycle in the host. Each built-in
+plugin owns its runtime-specific implementation:
+
+| Crate | Responsibility |
+| --- | --- |
+| `gamemanager-plugin` | Registers built-ins, routes component actions, and owns the lock and launch lifecycle boundaries. |
+| `gamemanager-plugin-nwjs` | Installs NW.js and prepares package or HTML launches. |
+| `gamemanager-plugin-umu` | Installs UMU, manages Proton and Wine prefixes, and prepares Windows launches. |
+| `gamemanager-plugin-python` | Provides the managed interpreter used by UMU; it is not a game runner. |
+| `gamemanager-plugin-utils` | Reusable bounded downloads, archive extraction, and rollback-safe filesystem publication. |
+
+The host depends on the built-in implementations, not the other way around.
+UMU uses Python through its readiness and installation functions. Shared
+utilities do not depend on the registry, individual plugins, or application
+storage. Register built-ins in the host; keep runtime-specific update and
+removal rules with the owning plugin. For example, replacing NW.js and removing
+the UMU launcher have different rules for what must be preserved. Component
+changes share one runtime lock; when UMU installs Python it uses the
+already-locked entry point rather than acquiring that lock again.
+These crates are workspace interfaces, not a versioned third-party SDK.
+
+Keep `gamemanager-api` as the CLI/desktop message boundary. `gamemanager-core`
+already exposes the domain types, and `gamemanager-sandbox` already exposes
+launch context and profile operations. Do not add `core-api` or `sandbox-api`
+crates that only re-export them. Extract a `plugin-api` when there is a
+concrete consumer of a host-independent runner or runtime provider contract.
+The built-in `RunnerKind` and `LaunchTarget` enums are closed; a third-party
+runner would also need an extensible target representation and a registration
+contract. The current split does not introduce dynamic plugin loading or
+change persisted targets, runtime locations, or Wine prefixes.
 
 ## UI structure
 
@@ -163,10 +212,10 @@ The desktop is one library page:
 - title bar with app identity, Scan, Add, and a direct Settings gear;
 - library header with card/list toggle, density, sort, search, runner filter,
   and refresh; scan and settings use a bounded minus/value/plus depth control;
-- entry pickers separate file selection from NW.js package-folder selection,
-  because the Wayland portal cannot combine both modes;
-- Settings is tabbed: General, Components, Python, and Maintenance. Wine prefixes
-  are managed within the UMU component;
+- separate file and folder pickers; the entry path determines whether NW.js
+  opens a package or a standalone HTML document;
+- Settings is tabbed: General, Components, Python, Profiles, and Maintenance.
+  Wine prefixes are managed within the UMU component;
 - one scroll region for the card grid or list rows;
 - status bar with the last action and game count.
 
@@ -184,7 +233,7 @@ separate because the managed objects are runtimes, not installable UI plugins.
 
 `crates/ui-kit` exposes the GPUI backend and the complete embedded icon catalog.
 `crates/ui-theme` defines six semantic sRGB palettes. `crates/ui-components`
-owns public controls, the Shadcn Base, Fluent, and GitHub widget styles, and
+owns public controls, the Base, Fluent, and GitHub widget styles, and
 the semantic bindings that apply a palette to each control. Separate
 `Control style` and `Color theme` preferences can be combined at runtime.
 There is no `ui-style` crate: style-specific control decisions stay with the

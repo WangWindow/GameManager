@@ -116,7 +116,7 @@ pub(super) fn library_page(
                 "No matches"
             },
             if app.games.is_empty() {
-                "Add a game or scan a folder to get started."
+                "Add a game, scan a folder, or drop a game file or game folder here."
             } else {
                 "Try another search or runner filter."
             },
@@ -394,6 +394,12 @@ fn card(
             )
         });
 
+    let selected_background = theme.color.accent_soft.hsla();
+    let meta_color = if selected {
+        theme.color.text_secondary.hsla()
+    } else {
+        theme.color.text_tertiary.hsla()
+    };
     let play = view.clone();
     let edit = view.clone();
     let menu_entity = view.clone();
@@ -413,16 +419,17 @@ fn card(
             theme.color.border_subtle.hsla()
         })
         .bg(if selected {
-            theme.color.surface_raised.hsla()
+            selected_background
         } else {
             theme.color.surface.hsla()
         })
         .hover(move |style| {
-            let style = style.bg(theme.color.surface_hover.hsla());
             if selected {
-                style
+                style.bg(selected_background)
             } else {
-                style.border_color(theme.color.border_strong.hsla())
+                style
+                    .bg(theme.color.surface_hover.hsla())
+                    .border_color(theme.color.border_strong.hsla())
             }
         })
         .on_click(move |event: &ClickEvent, window, cx| {
@@ -489,7 +496,7 @@ fn card(
                                     .w_full()
                                     .truncate()
                                     .text_size(px(theme.text.caption))
-                                    .text_color(theme.color.text_tertiary.hsla())
+                                    .text_color(meta_color)
                                     .child(format!("Wine prefix: {prefix}")),
                             )
                         }),
@@ -576,6 +583,12 @@ fn list_row(
             .into_any_element(),
         None => fallback(),
     };
+    let selected_background = theme.color.accent_soft.hsla();
+    let meta_color = if selected {
+        theme.color.text_secondary.hsla()
+    } else {
+        theme.color.text_tertiary.hsla()
+    };
     let play = view.clone();
     let edit = view.clone();
     let menu_entity = view.clone();
@@ -595,11 +608,17 @@ fn list_row(
             theme.color.border_subtle.hsla()
         })
         .bg(if selected {
-            theme.color.surface_raised.hsla()
+            selected_background
         } else {
             theme.color.surface.hsla()
         })
-        .hover(move |style| style.bg(theme.color.surface_hover.hsla()))
+        .hover(move |style| {
+            if selected {
+                style.bg(selected_background)
+            } else {
+                style.bg(theme.color.surface_hover.hsla())
+            }
+        })
         .on_click(move |event: &ClickEvent, window, cx| {
             select.update(cx, |this, cx| {
                 this.select_game(id, cx);
@@ -671,7 +690,7 @@ fn list_row(
                             this.child(
                                 gpui::div()
                                     .text_size(px(theme.text.caption))
-                                    .text_color(theme.color.text_tertiary.hsla())
+                                    .text_color(meta_color)
                                     .child(format!("Wine · {prefix}")),
                             )
                         })

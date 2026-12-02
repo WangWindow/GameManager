@@ -39,18 +39,19 @@ impl ThemePreference {
 #[serde(rename_all = "snake_case")]
 pub enum DesignSystem {
     #[default]
-    ShadcnBase,
+    #[serde(rename = "shadcn_base", alias = "base")]
+    Base,
     Fluent,
     #[serde(rename = "github")]
     GitHub,
 }
 
 impl DesignSystem {
-    pub const ALL: [Self; 3] = [Self::ShadcnBase, Self::Fluent, Self::GitHub];
+    pub const ALL: [Self; 3] = [Self::Base, Self::Fluent, Self::GitHub];
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::ShadcnBase => "Shadcn Base",
+            Self::Base => "Base",
             Self::Fluent => "Fluent",
             Self::GitHub => "GitHub",
         }
@@ -133,7 +134,7 @@ mod tests {
         let preferences: Preferences =
             toml::from_str("theme = \"dark\"\nrecord_logs = false\n").unwrap();
         assert_eq!(preferences.theme, ThemePreference::NeutralDark);
-        assert_eq!(preferences.style, DesignSystem::ShadcnBase);
+        assert_eq!(preferences.style, DesignSystem::Base);
         assert_eq!(preferences.scan.depth, 4);
         assert_eq!(preferences.log_level, Level::Info);
     }
@@ -176,6 +177,21 @@ mod serialization_tests {
     fn unknown_preference_fields_are_rejected() {
         let error = toml::from_str::<Preferences>("unknown = true").unwrap_err();
         assert!(error.to_string().contains("unknown field"), "{error}");
+    }
+
+    #[test]
+    fn base_style_keeps_the_legacy_key_and_accepts_the_readable_alias() {
+        let preferences = Preferences {
+            style: DesignSystem::Base,
+            ..Preferences::default()
+        };
+        let text = toml::to_string(&preferences).unwrap();
+        assert!(text.contains("style = \"shadcn_base\""), "{text}");
+
+        let legacy: Preferences = toml::from_str("style = \"shadcn_base\"").unwrap();
+        let alias: Preferences = toml::from_str("style = \"base\"").unwrap();
+        assert_eq!(legacy.style, DesignSystem::Base);
+        assert_eq!(alias.style, DesignSystem::Base);
     }
 
     #[test]

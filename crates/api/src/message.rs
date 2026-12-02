@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use crate::model::{
-    ComponentAction, ComponentSummary, GameDraft, LaunchOutcome, PythonSummary, ScanRequest,
-    ScanSelection, Snapshot, WinePrefixSummary, WineSummary,
+    ComponentAction, ComponentSummary, GameDraft, LaunchOutcome, ProfileSummary, PythonSummary,
+    ScanRequest, ScanSelection, Snapshot, WinePrefixSummary, WineSummary,
 };
 use gamemanager_config::Preferences;
 use gamemanager_core::Component;
@@ -25,11 +25,15 @@ pub enum Message {
     RemoveOrphanProfile {
         id: u64,
     },
+    /// Lists active and unused profiles, including their apparent sizes.
+    ListProfiles,
     Launch {
         id: u64,
     },
     Scan(ScanRequest),
     Import(Vec<ScanSelection>),
+    /// Imports files or package directories chosen directly, such as by a drop.
+    ImportPaths(Vec<PathBuf>),
     Component {
         component: Component,
         action: ComponentAction,
@@ -59,9 +63,11 @@ impl Message {
             Self::UpdateGame { .. } => "UpdateGame",
             Self::RemoveGame { .. } => "RemoveGame",
             Self::RemoveOrphanProfile { .. } => "RemoveOrphanProfile",
+            Self::ListProfiles => "ListProfiles",
             Self::Launch { .. } => "Launch",
             Self::Scan(_) => "Scan",
             Self::Import(_) => "Import",
+            Self::ImportPaths(_) => "ImportPaths",
             Self::Component { .. } => "Component",
             Self::PrepareWine => "PrepareWine",
             Self::PrepareWinePrefix { .. } => "PrepareWinePrefix",
@@ -86,6 +92,7 @@ pub enum Event {
     OrphanProfileRemoved {
         id: u64,
     },
+    ProfilesListed(Vec<ProfileSummary>),
     Launched {
         title: String,
         outcome: LaunchOutcome,
@@ -93,6 +100,13 @@ pub enum Event {
     Scanned(Vec<crate::model::ScanCandidate>),
     Imported {
         count: usize,
+    },
+    /// Outcome of directly selected paths; unimportable inputs are counted, not
+    /// treated as errors.
+    PathsImported {
+        added: usize,
+        duplicates: usize,
+        skipped: usize,
     },
     ComponentChanged(ComponentSummary),
     WinePrepared(WineSummary),
@@ -112,6 +126,11 @@ mod tests {
         assert_eq!(Message::Snapshot.kind(), "Snapshot");
         assert_eq!(Message::RemoveGame { id: 1 }.kind(), "RemoveGame");
         assert_eq!(Message::Launch { id: 1 }.kind(), "Launch");
+        assert_eq!(Message::ListProfiles.kind(), "ListProfiles");
+        assert_eq!(
+            Message::ImportPaths(vec!["/tmp".into()]).kind(),
+            "ImportPaths"
+        );
         assert_eq!(Message::PrepareWine.kind(), "PrepareWine");
         assert_eq!(Message::ClearLog.kind(), "ClearLog");
     }

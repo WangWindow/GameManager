@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use gamemanager_config::Paths;
-use gamemanager_core::{Component, invalid, is_windows, validate_wine_prefix_id};
+use gamemanager_core::{invalid, is_windows, validate_wine_prefix_id};
 use gamemanager_log as logging;
+use gamemanager_plugin_utils::{component_lock, ensure_directory, plain_directory, plain_file};
 
 use crate::component;
 
@@ -91,8 +92,8 @@ pub fn wine_prefix_path(root: &Path, id: Option<&str>) -> io::Result<PathBuf> {
 /// Symlinked prefixes and prefix entries are rejected.
 pub fn prefix_ready(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
-        && component::plain_file(&path.join("system.reg"))
-        && component::plain_directory(&path.join("drive_c"))
+        && plain_file(&path.join("system.reg"))
+        && plain_directory(&path.join("drive_c"))
 }
 
 /// Initializes or repairs the default prefix by running `wineboot` through UMU.
@@ -122,20 +123,20 @@ pub fn ready(root: &Path) -> bool {
 /// Returns an error for an invalid prefix identifier, a symlinked managed root,
 /// a missing UMU component, a failed `wineboot`, or an incomplete prefix.
 pub fn prepare_wine_prefix(root: &Path, id: Option<&str>) -> io::Result<()> {
-    component::require(Component::Umu, root)?;
+    component::require(root)?;
     let prefix = wine_prefix_path(root, id)?;
     logging::info!("preparing Wine prefix at {}", prefix.display());
-    let _lock = component::component_lock(&Paths::new(root.to_path_buf()).runtimes())?;
+    let _lock = component_lock(&Paths::new(root.to_path_buf()).runtimes())?;
     // Re-check under the lock so a concurrent uninstall cannot remove the
     // launcher between validation and preparation.
-    component::require(Component::Umu, root)?;
+    component::require(root)?;
     if let Some(id) = id {
         // Re-check the managed root while holding the component lock.
         let prefixes = checked_prefixes_root(root)?;
         logging::debug!("preparing named Wine prefix {id}");
-        component::ensure_directory(&prefixes)?;
+        ensure_directory(&prefixes)?;
     }
-    component::ensure_directory(&prefix)?;
+    ensure_directory(&prefix)?;
     let gameid = match id {
         None => "umu-default".to_owned(),
         Some(id) => format!("gm-prefix-{id}"),
@@ -181,7 +182,7 @@ pub fn prepare_wine_prefix(root: &Path, id: Option<&str>) -> io::Result<()> {
 /// a missing UMU component, or a spawn failure. `Ok` means the process was
 /// handed off, not that the tool exited successfully.
 pub fn start_wine_tool(root: &Path, id: Option<&str>, program: Option<&Path>) -> io::Result<()> {
-    component::require(Component::Umu, root)?;
+    component::require(root)?;
     let prefix = wine_prefix_path(root, id)?;
     if !prefix_ready(&prefix) {
         return Err(io::Error::new(

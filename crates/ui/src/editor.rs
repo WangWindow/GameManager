@@ -59,16 +59,23 @@ pub(super) fn editor_content(
                     .disabled(busy),
                 None,
             ))
-            .child(path_field_form(
-                view,
-                theme,
-                "Entry",
-                &form.entry,
-                &entry_value,
-                busy,
-                false,
-                BrowseKind::Entry,
-            ))
+            .child(
+                gpui::div()
+                    .v_flex()
+                    .w_full()
+                    .gap(px(4.0))
+                    .child(path_field_form(
+                        view,
+                        theme,
+                        "Entry",
+                        &form.entry,
+                        &entry_value,
+                        busy,
+                        false,
+                        BrowseKind::Entry,
+                    ))
+                    .child(hint(theme, "Files and folders are detected automatically.")),
+            )
             .child(path_field_form(
                 view,
                 theme,
@@ -103,7 +110,7 @@ pub(super) fn editor_content(
     let runner_note = if form.explicit_runner {
         match form.runner {
             RunnerKind::Native => "Executable or script on this machine.",
-            RunnerKind::Nwjs => "Package, manifest, or HTML document.",
+            RunnerKind::Nwjs => "Folder, manifest, or HTML document.",
             RunnerKind::Umu => "Windows executable through a Wine prefix managed by UMU.",
             RunnerKind::External => "Any input file plus a custom command.",
         }
@@ -304,10 +311,10 @@ fn path_field_form(
             )
             .browse_action(
                 IconName::FolderSearch,
-                "Choose NW.js package folder",
+                "Choose game folder",
                 move |_, window, cx| {
                     folder.update(cx, |this, cx| {
-                        this.browse_entry(EntryPick::PackageDirectory, window, cx);
+                        this.browse_entry(EntryPick::Folder, window, cx);
                     });
                 },
             )

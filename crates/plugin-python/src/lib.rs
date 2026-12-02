@@ -1,4 +1,8 @@
 //! Internal managed Python installation used by UMU.
+//!
+//! The pinned interpreter is a private cache: no system Python is substituted.
+
+#![forbid(unsafe_code)]
 
 use std::fs::{self, File};
 use std::io;
@@ -7,15 +11,13 @@ use std::process::Command;
 
 use flate2::read::GzDecoder;
 
-use gamemanager_config::Paths;
-
-use crate::archive::exact_file;
-use crate::component::{
-    component_lock, ensure_directory, executable, make_executable, recover, replace_directory,
-};
-use crate::download::download_with_progress;
 use gamemanager_config::DEFINITIONS;
+use gamemanager_config::Paths;
 use gamemanager_core::{OperationProgress, invalid};
+use gamemanager_plugin_utils::{
+    component_lock, download_with_progress, ensure_directory, exact_file, executable,
+    make_executable, recover, replace_directory,
+};
 
 /// Whether the pinned managed interpreter is already installed and executable.
 pub fn ready(root: &Path) -> bool {
@@ -34,6 +36,8 @@ pub fn install(root: &Path) -> io::Result<()> {
 
 /// Installs managed Python while reporting download and preparation progress.
 ///
+/// Acquires the shared component lock for the whole operation.
+///
 /// # Errors
 ///
 /// Returns the same errors as [`install`].
@@ -46,6 +50,16 @@ pub fn install_with_progress(
     ensure_python_with_progress(root, &parent, progress)
 }
 
+/// Ensures the managed interpreter exists, assuming the caller holds the
+/// shared component lock.
+///
+/// The caller must already hold the shared component lock: this routine
+/// neither acquires nor re-enters it, so UMU installation can ensure Python
+/// under the lock the host component change already owns.
+///
+/// # Errors
+///
+/// Returns the same errors as [`install`].
 pub fn ensure_python_with_progress(
     root: &Path,
     parent: &Path,

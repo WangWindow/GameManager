@@ -704,6 +704,19 @@ mod tests {
     }
 
     #[test]
+    fn selected_row_wash_keeps_titles_and_metadata_legible() {
+        for theme in Theme::ALL {
+            let palette = Palette::new(theme);
+            for (surface_name, surface) in [("canvas", palette.canvas), ("card", palette.surface)] {
+                let wash = over(palette.accent_soft, surface);
+                let name = format!("{} selected {surface_name} wash", theme.label());
+                assert_text_contrast(palette.text, wash, &format!("{name} title"));
+                assert_text_contrast(palette.text_secondary, wash, &format!("{name} metadata"));
+            }
+        }
+    }
+
+    #[test]
     fn every_theme_has_a_distinct_accent_identity() {
         for (index, theme) in Theme::ALL.iter().enumerate() {
             for other in &Theme::ALL[index + 1..] {

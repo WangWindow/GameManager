@@ -6,6 +6,10 @@ members = [
     "crates/core",
     "crates/log",
     "crates/plugin",
+    "crates/plugin-nwjs",
+    "crates/plugin-python",
+    "crates/plugin-umu",
+    "crates/plugin-utils",
     "crates/sandbox",
     "crates/ui",
     "crates/ui-components",
@@ -28,6 +32,10 @@ gamemanager-config = { path = "crates/config" }
 gamemanager-core = { path = "crates/core" }
 gamemanager-log = { path = "crates/log" }
 gamemanager-plugin = { path = "crates/plugin" }
+gamemanager-plugin-nwjs = { path = "crates/plugin-nwjs" }
+gamemanager-plugin-python = { path = "crates/plugin-python" }
+gamemanager-plugin-umu = { path = "crates/plugin-umu" }
+gamemanager-plugin-utils = { path = "crates/plugin-utils" }
 gamemanager-sandbox = { path = "crates/sandbox" }
 gamemanager-ui = { path = "crates/ui" }
 gamemanager-ui-components = { path = "crates/ui-components" }
@@ -38,6 +46,7 @@ gamemanager-ui-theme = { path = "crates/ui-theme" }
 clap = { version = "4.6", features = ["derive"] }
 flate2 = "1"
 gpui-kit = { version = "0.11.0", default-features = false }
+icoextract_rs = { version = "0.1.2", default-features = false }
 regex = "1"
 rust-embed = "8.7.2"
 serde = "1"
@@ -49,6 +58,7 @@ time = "0.3"
 toml = "1"
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 
+# Cli
 [package]
 name = "gamemanager"
 version.workspace = true
@@ -67,6 +77,7 @@ gamemanager-log = { workspace = true }
 gamemanager-app = { workspace = true }
 gamemanager-ui = { workspace = true }
 
+# Build options
 [profile.dev]
 incremental = true
 

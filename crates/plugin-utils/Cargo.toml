@@ -1,0 +1,12 @@
+[package]
+name = "gamemanager-plugin-utils"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gamemanager-core = { workspace = true }
+tar = { workspace = true }
+tempfile = { workspace = true }
+ureq = { workspace = true }

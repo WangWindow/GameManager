@@ -6,13 +6,14 @@ use std::path::Path;
 
 use flate2::read::GzDecoder;
 
-use crate::archive::unpack;
-use crate::component::{
-    installed, make_executable, plain_file, replace_directory, valid_version, write_version,
-};
-use crate::download::{download_with_progress, fetch};
 use gamemanager_config::DEFINITIONS;
 use gamemanager_core::{Component, OperationProgress};
+use gamemanager_plugin_utils::{
+    download_with_progress, fetch, make_executable, plain_file, replace_directory, unpack,
+    valid_version, write_version,
+};
+
+use crate::component::installed;
 
 const DOWNLOAD_LIMIT: u64 = 512 * 1024 * 1024;
 
@@ -21,6 +22,8 @@ pub fn install(
     parent: &Path,
     progress: &mut dyn FnMut(OperationProgress),
 ) -> io::Result<()> {
+    // The caller (the component change lifecycle) holds the shared component
+    // lock; staging is created beneath the same runtimes directory.
     progress(OperationProgress::Working {
         label: "Checking NW.js release",
     });
@@ -35,7 +38,7 @@ pub fn install(
     if !valid_version(version) {
         return Err(gamemanager_core::invalid("invalid NW.js stable version"));
     }
-    if installed(Component::Nwjs, root)?.as_deref() == Some(version) {
+    if installed(root)?.as_deref() == Some(version) {
         return Ok(());
     }
     let platform = platform()?;

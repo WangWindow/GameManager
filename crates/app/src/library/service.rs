@@ -1,10 +1,11 @@
 //! The lazily opened game library service.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use gamemanager_api::ProfileSummary;
 use gamemanager_config::{Paths, Preferences};
 
 use gamemanager_core::{Game, NewGame, invalid};
@@ -149,23 +150,43 @@ impl Library {
         })
     }
 
-    /// Lists preserved profile directories that no current game references.
+    /// Lists active and unused profiles for the unified management view.
     ///
-    /// Non-numeric entries, files, and symbolic links are ignored; they are
-    /// never offered for deletion.
+    /// Active games are always listed, even when their profile directory was never
+    /// created or is unsafe. Unused entries are limited to canonical decimal
+    /// directory names under `profiles`, excluding symbolic links and aliases.
+    /// Apparent sizes are tallied only here, never during snapshot loading, and
+    /// are `None` when a profile is uncreated, unsafe, or unreadable.
     ///
     /// # Errors
     ///
     /// Returns an error when the profiles directory exists but cannot be read.
-    pub fn orphan_profiles(&self, games: &[Game]) -> io::Result<Vec<(u64, PathBuf)>> {
-        let entries = match fs::read_dir(self.paths.profiles()) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error),
-        };
-        let active: HashSet<u64> = games.iter().map(|game| game.id).collect();
-        let mut profiles = Vec::new();
-        for entry in entries {
+    pub fn profiles(&self, games: &[Game]) -> io::Result<Vec<ProfileSummary>> {
+        let root_safe = self.profile_root_is_plain()?;
+        let mut profiles = BTreeMap::new();
+        for game in games {
+            let directory = self.paths.profile(game.id);
+            let exists = root_safe && is_plain_directory(&directory);
+            let bytes = if exists {
+                directory_size(&directory)
+            } else {
+                None
+            };
+            profiles.insert(
+                game.id,
+                ProfileSummary {
+                    id: game.id,
+                    directory,
+                    game_title: Some(game.title.clone()),
+                    bytes,
+                    exists,
+                },
+            );
+        }
+        if !root_safe {
+            return Ok(profiles.into_values().collect());
+        }
+        for entry in fs::read_dir(self.paths.profiles())? {
             let entry = entry?;
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
@@ -173,27 +194,48 @@ impl Library {
             let Ok(id) = name.parse::<u64>() else {
                 continue;
             };
-            if id == 0 || active.contains(&id) {
+            if id == 0 || id.to_string() != name || profiles.contains_key(&id) {
                 continue;
             }
             let file_type = entry.file_type()?;
             if !file_type.is_dir() || file_type.is_symlink() {
                 continue;
             }
-            profiles.push((id, entry.path()));
+            let directory = entry.path();
+            let bytes = directory_size(&directory);
+            profiles.insert(
+                id,
+                ProfileSummary {
+                    id,
+                    directory,
+                    game_title: None,
+                    bytes,
+                    exists: true,
+                },
+            );
         }
-        profiles.sort_by_key(|(id, _)| *id);
-        Ok(profiles)
+        Ok(profiles.into_values().collect())
+    }
+
+    fn profile_root_is_plain(&self) -> io::Result<bool> {
+        match fs::symlink_metadata(self.paths.profiles()) {
+            Ok(metadata) => Ok(metadata.is_dir() && !metadata.file_type().is_symlink()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Deletes an unused numeric profile directory under the library lock.
     ///
-    /// Active profiles, symbolic links, and non-directories are rejected.
+    /// Active profiles, symbolic links, and non-directories are rejected. A
+    /// symlinked or non-directory `profiles` root is rejected before any removal,
+    /// rather than following the root link during deletion.
     ///
     /// # Errors
     ///
-    /// Returns an error for an active or unsafe profile, or a filesystem
-    /// failure. The library snapshot itself is not modified.
+    /// Returns an error for an active or unsafe profile, a symlinked or
+    /// non-directory profiles root, or a filesystem failure. The library snapshot
+    /// itself is not modified.
     pub fn remove_orphan_profile(&self, id: u64) -> io::Result<()> {
         if id == 0 {
             return Err(not_found(id));
@@ -201,6 +243,19 @@ impl Library {
         store::mutate(&self.paths, |snapshot| {
             if snapshot.games.iter().any(|game| game.id == id) {
                 return Err(invalid("profile belongs to a current game"));
+            }
+            let root = self.paths.profiles();
+            match fs::symlink_metadata(&root) {
+                Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+                Ok(_) => {
+                    return Err(invalid(
+                        "profiles directory must be a real directory, not a link",
+                    ));
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Ok(((), false));
+                }
+                Err(error) => return Err(error),
             }
             let path = self.paths.profile(id);
             match fs::symlink_metadata(&path) {
@@ -233,6 +288,33 @@ impl Library {
             Ok(((), true))
         })
     }
+}
+
+fn is_plain_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
+}
+
+/// Sums apparent file sizes recursively without following symbolic links.
+fn directory_size(path: &Path) -> Option<u64> {
+    let mut total = 0u64;
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let entries = fs::read_dir(directory).ok()?;
+        for entry in entries {
+            let entry = entry.ok()?;
+            let file_type = entry.file_type().ok()?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                pending.push(entry.path());
+            } else if file_type.is_file() {
+                total = total.checked_add(entry.metadata().ok()?.len())?;
+            }
+        }
+    }
+    Some(total)
 }
 
 fn not_found(id: u64) -> io::Error {

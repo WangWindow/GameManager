@@ -13,8 +13,10 @@ use gamemanager_ui_kit::backend::component::{
 use gamemanager_ui_kit::backend::{
     ClickEvent, ElementId, IntoElement, Pixels, SharedString, Styled as _, Window,
 };
+use gamemanager_ui_theme::Color;
 
 use crate::style::Style;
+use crate::theme::{ColorExt as _, UiTheme};
 
 /// The visual weight of an action.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -189,6 +191,36 @@ impl AppButton {
     }
 }
 
+/// The filled accent pair behind a chosen option.
+///
+/// A selected control must read as chosen in every palette. The neutral
+/// pressed surface is too close to the resting outline, so selection borrows
+/// the same accent and on-accent pair as a filled action instead.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SelectedPalette {
+    fill: Color,
+    text: Color,
+}
+
+fn selected_palette(theme: &UiTheme) -> SelectedPalette {
+    SelectedPalette {
+        fill: theme.color.accent,
+        text: theme.color.on_accent,
+    }
+}
+
+/// Applies the shared selected treatment to a native button.
+///
+/// Both [`AppButton`] and the navigation menu bar use this so a chosen control
+/// paints one accent pair instead of drifting between local variants.
+pub(super) fn apply_selected_style(button: Button, theme: &UiTheme) -> Button {
+    let palette = selected_palette(theme);
+    button
+        .bg(palette.fill.hsla())
+        .border_color(palette.fill.hsla())
+        .text_color(palette.text.hsla())
+}
+
 impl gpui::RenderOnce for AppButton {
     fn render(self, _: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
         let theme = crate::theme::active(cx);
@@ -211,6 +243,16 @@ impl gpui::RenderOnce for AppButton {
             }
             ButtonTone::Danger => button.danger(),
         };
+        let selected = self.selected
+            && !self.disabled
+            && self.custom.is_none()
+            && matches!(
+                self.tone,
+                ButtonTone::Secondary | ButtonTone::Outline | ButtonTone::Ghost
+            );
+        if selected {
+            button = apply_selected_style(button, theme);
+        }
         if self.small {
             button = button.small();
         } else {
@@ -239,5 +281,29 @@ impl gpui::RenderOnce for AppButton {
             button = button.on_click(move |event, window, cx| on_click(event, window, cx));
         }
         button
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::palettes::Theme;
+
+    #[test]
+    fn selected_options_bind_to_the_accent_pair_in_every_style_and_theme() {
+        for style in [Style::Fluent, Style::Base, Style::GitHub] {
+            for theme in Theme::ALL {
+                let ui = UiTheme::new(style, theme);
+                let selected = selected_palette(&ui);
+                assert_eq!(selected.fill, ui.color.accent);
+                assert_eq!(selected.text, ui.color.on_accent);
+                assert_ne!(
+                    selected.fill,
+                    ui.color.surface_pressed,
+                    "{style:?} {} selected buttons fell back to the neutral pressed surface",
+                    theme.label()
+                );
+            }
+        }
     }
 }

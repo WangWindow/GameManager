@@ -79,8 +79,6 @@ pub struct PythonSummary {
 pub struct Snapshot {
     pub games: Vec<GameSummary>,
     pub components: Vec<ComponentSummary>,
-    /// Profile directories not referenced by a current library game.
-    pub orphan_profiles: Vec<OrphanProfile>,
     /// Original default prefix for existing games.
     pub wine: WineSummary,
     /// Named prefixes available for assignment to UMU games.
@@ -91,11 +89,21 @@ pub struct Snapshot {
     pub log_path: PathBuf,
 }
 
-/// A preserved profile with no current library record.
+/// One active or unused profile in the unified profile view.
 #[derive(Clone, Debug)]
-pub struct OrphanProfile {
+pub struct ProfileSummary {
+    /// Stable game ID, whether or not the game still exists.
     pub id: u64,
+    /// Expected numeric profile path under the application data root.
     pub directory: PathBuf,
+    /// Active game title, or `None` for an unused profile.
+    pub game_title: Option<String>,
+    /// Sum of apparent file sizes, collected only by an explicit profile listing.
+    /// `None` when the profile is uncreated, unsafe, or cannot be read.
+    pub bytes: Option<u64>,
+    /// True only for a plain profile directory; absent or unsafe active profiles
+    /// remain listed but are never opened or deleted.
+    pub exists: bool,
 }
 
 /// Shared-component status, including a non-fatal read error.

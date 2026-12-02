@@ -1,0 +1,15 @@
+[package]
+name = "gamemanager-plugin-nwjs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gamemanager-config = { workspace = true }
+gamemanager-core = { workspace = true }
+gamemanager-plugin-utils = { workspace = true }
+gamemanager-sandbox = { workspace = true }
+flate2 = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }

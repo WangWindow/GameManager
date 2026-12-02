@@ -4,12 +4,14 @@ use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
-use crate::archive::exact_file;
-use crate::component::{InstallMode, ensure_directory, write_version};
-use crate::download::download_with_progress;
-use crate::runtime_python::ensure_python_with_progress;
 use gamemanager_config::DEFINITIONS;
 use gamemanager_core::{Component, OperationProgress};
+use gamemanager_plugin_python::ensure_python_with_progress;
+use gamemanager_plugin_utils::{
+    InstallMode, download_with_progress, ensure_directory, exact_file, write_version,
+};
+
+use crate::component::installed;
 
 pub fn install(
     root: &Path,
@@ -17,10 +19,10 @@ pub fn install(
     mode: InstallMode,
     progress: &mut dyn FnMut(OperationProgress),
 ) -> io::Result<()> {
+    // The caller (the component change lifecycle) holds the shared component
+    // lock, so Python is ensured without taking the lock again.
     ensure_python_with_progress(root, parent, progress)?;
-    if matches!(mode, InstallMode::Reuse)
-        && crate::component::installed(Component::Umu, root)?.is_some()
-    {
+    if matches!(mode, InstallMode::Reuse) && installed(root)?.is_some() {
         return Ok(());
     }
     let target = Component::Umu.directory(root);

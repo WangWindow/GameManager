@@ -1,7 +1,7 @@
 //! The message boundary is exercised exactly as the UI and CLI use it.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
 use gamemanager_api::{
     Context, DesignSystem, Event, GameDraft, Level, LibrarySort, LibraryView, Message,
@@ -493,6 +493,16 @@ fn unused_profiles_are_listed_and_deleted_only_explicitly() {
     fs::create_dir_all(profile.join("home")).unwrap();
     fs::write(profile.join("save.txt"), "progress").unwrap();
 
+    let Event::ProfilesListed(profiles) = service.dispatch(Message::ListProfiles).unwrap() else {
+        panic!("profile list response expected");
+    };
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].id, id);
+    assert_eq!(profiles[0].directory, profile);
+    assert_eq!(profiles[0].game_title.as_deref(), Some("Test Game"));
+    assert_eq!(profiles[0].bytes, Some(8));
+    assert!(profiles[0].exists);
+
     assert!(
         service
             .dispatch(Message::RemoveOrphanProfile { id })
@@ -505,10 +515,14 @@ fn unused_profiles_are_listed_and_deleted_only_explicitly() {
     fs::create_dir_all(&outside).unwrap();
     fs::create_dir_all(service.root().join("profiles/not-a-number")).unwrap();
     std::os::unix::fs::symlink(&outside, service.root().join("profiles/99")).unwrap();
-    let state = snapshot(&service);
-    assert_eq!(state.orphan_profiles.len(), 1);
-    assert_eq!(state.orphan_profiles[0].id, id);
-    assert_eq!(state.orphan_profiles[0].directory, profile);
+    let Event::ProfilesListed(profiles) = service.dispatch(Message::ListProfiles).unwrap() else {
+        panic!("profile list response expected");
+    };
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].id, id);
+    assert_eq!(profiles[0].directory, profile);
+    assert_eq!(profiles[0].game_title, None);
+    assert!(profiles[0].exists);
 
     assert!(matches!(
         service
@@ -517,7 +531,10 @@ fn unused_profiles_are_listed_and_deleted_only_explicitly() {
         Event::OrphanProfileRemoved { .. }
     ));
     assert!(!profile.exists());
-    assert!(snapshot(&service).orphan_profiles.is_empty());
+    let Event::ProfilesListed(profiles) = service.dispatch(Message::ListProfiles).unwrap() else {
+        panic!("profile list response expected");
+    };
+    assert!(profiles.is_empty());
 }
 
 #[test]
@@ -547,6 +564,33 @@ fn nwjs_draft(entry: &std::path::Path) -> GameDraft {
         arguments: Vec::new(),
         cover: None,
         wine_prefix: None,
+    }
+}
+
+#[test]
+fn nwjs_entry_type_is_inferred_from_the_selected_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let package = temp.path().join("package.html");
+    nwjs_package(&package, r#"{"name":"game","main":"index.html"}"#);
+    let standalone = temp.path().join("standalone.html");
+    fs::write(&standalone, "<html>Game</html>").unwrap();
+
+    for explicit_runner in [false, true] {
+        for (input, expected) in [
+            (package.clone(), &package),
+            (package.join("package.json"), &package),
+            (standalone.clone(), &standalone),
+        ] {
+            let data = tempfile::tempdir().unwrap();
+            let service = Service::new(data.path().to_path_buf());
+            let mut draft = nwjs_draft(&input);
+            draft.explicit_runner = explicit_runner;
+            service.dispatch(Message::AddGame(draft)).unwrap();
+
+            let state = snapshot(&service);
+            assert_eq!(state.games[0].runner, RunnerKind::Nwjs);
+            assert_eq!(state.games[0].entry, fs::canonicalize(expected).unwrap());
+        }
     }
 }
 
@@ -642,4 +686,54 @@ fn explicit_cover_wins_over_package_icon_and_fallback() {
         snapshot(&service).games[0].cover_image,
         Some(fs::canonicalize(&chosen).unwrap())
     );
+}
+
+#[test]
+fn embedded_windows_icons_are_last_resort_covers_and_follow_exe_updates() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("game");
+    fs::create_dir(&root).unwrap();
+    let program = root.join("Game.exe");
+    let mut exe = include_bytes!("fixtures/icon-resource.exe").to_vec();
+    fs::write(&program, &exe).unwrap();
+    let common = root.join("cover.png");
+    let chosen = temp.path().join("chosen.png");
+    fs::write(&common, "common cover").unwrap();
+    fs::write(&chosen, "chosen cover").unwrap();
+
+    let service = Service::new(temp.path().join("data"));
+    let mut game = draft(&program);
+    game.cover = Some(chosen.clone());
+    service.dispatch(Message::AddGame(game)).unwrap();
+    let cache = service.root().join("cache/exe-icons");
+    assert_eq!(
+        snapshot(&service).games[0].cover_image,
+        Some(fs::canonicalize(&chosen).unwrap())
+    );
+    fs::remove_file(chosen).unwrap();
+    assert_eq!(
+        snapshot(&service).games[0].cover_image,
+        Some(fs::canonicalize(&common).unwrap())
+    );
+    assert!(!cache.exists());
+
+    fs::remove_file(common).unwrap();
+    let icon = snapshot(&service).games[0].cover_image.clone().unwrap();
+    assert_eq!(icon.parent(), Some(cache.as_path()));
+    let ico = fs::read(&icon).unwrap();
+    assert_eq!(&ico[..6], &[0, 0, 1, 0, 1, 0]);
+    assert_eq!(&ico[22..30], b"\x89PNG\r\n\x1a\n");
+    let inode = fs::metadata(&icon).unwrap().ino();
+    assert_eq!(snapshot(&service).games[0].cover_image, Some(icon.clone()));
+    assert_eq!(fs::metadata(&icon).unwrap().ino(), inode);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+
+    exe.push(0);
+    fs::write(&program, exe).unwrap();
+    let updated = snapshot(&service).games[0].cover_image.clone().unwrap();
+    assert_ne!(updated, icon);
+    assert_eq!(fs::read(updated).unwrap(), ico);
+
+    windows_executable(&program);
+    assert_eq!(snapshot(&service).games[0].cover_image, None);
 }

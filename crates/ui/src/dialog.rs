@@ -7,7 +7,6 @@ use gamemanager_ui_kit::backend::{
 };
 
 use gamemanager_ui_components::composition::scroll_area;
-use gamemanager_ui_components::overlays::WindowExt as _;
 use gamemanager_ui_components::theme::{ColorExt, active};
 use gamemanager_ui_components::{AppButton, Tone, info_callout};
 
@@ -108,55 +107,46 @@ impl Render for DialogBody {
             .justify_end()
             .gap(gpui::px(8.0))
             .pt(gpui::px(4.0));
+        let close = self.app.clone();
+        let dismiss = match dialog {
+            Some(DialogKind::Game | DialogKind::Scan) => {
+                AppButton::new("dialog-cancel").label("Cancel").ghost()
+            }
+            Some(DialogKind::Settings) | None => {
+                AppButton::new("dialog-close").label("Close").outline()
+            }
+        }
+        .disabled(busy)
+        .on_click(move |_, window, cx| {
+            close.update(cx, |this, cx| this.dismiss_dialog(window, cx));
+        });
         match dialog {
             Some(DialogKind::Game) => {
                 let save = self.app.clone();
-                footer = footer
-                    .child(
-                        AppButton::new("dialog-cancel")
-                            .label("Cancel")
-                            .ghost()
-                            .disabled(busy)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        AppButton::new("dialog-save")
-                            .label(save_label)
-                            .primary()
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                save.update(cx, |this, cx| this.save_editor(window, cx));
-                            }),
-                    );
+                footer = footer.child(dismiss).child(
+                    AppButton::new("dialog-save")
+                        .label(save_label)
+                        .primary()
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| {
+                            save.update(cx, |this, cx| this.save_editor(window, cx));
+                        }),
+                );
             }
             Some(DialogKind::Scan) => {
                 let import = self.app.clone();
-                footer = footer
-                    .child(
-                        AppButton::new("dialog-cancel")
-                            .label("Cancel")
-                            .ghost()
-                            .disabled(busy)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        AppButton::new("dialog-import")
-                            .label(format!("Import {import_count}"))
-                            .primary()
-                            .disabled(busy || import_count == 0)
-                            .on_click(move |_, window, cx| {
-                                import.update(cx, |this, cx| this.import_scan(window, cx));
-                            }),
-                    );
+                footer = footer.child(dismiss).child(
+                    AppButton::new("dialog-import")
+                        .label(format!("Import {import_count}"))
+                        .primary()
+                        .disabled(busy || import_count == 0)
+                        .on_click(move |_, window, cx| {
+                            import.update(cx, |this, cx| this.import_scan(window, cx));
+                        }),
+                );
             }
             Some(DialogKind::Settings) | None => {
-                footer = footer.child(
-                    AppButton::new("dialog-close")
-                        .label("Close")
-                        .outline()
-                        .disabled(busy)
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                );
+                footer = footer.child(dismiss);
             }
         }
         content.child(footer)

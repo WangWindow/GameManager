@@ -70,11 +70,11 @@ impl UiTheme {
         let palette = self.color;
         let (track_on, thumb_on) = match self.style {
             Style::GitHub => (palette.success, palette.on_success),
-            Style::Fluent | Style::ShadcnBase => (palette.accent, palette.on_accent),
+            Style::Fluent | Style::Base => (palette.accent, palette.on_accent),
         };
         let track_off = match self.style {
             Style::Fluent => palette.border_strong,
-            Style::ShadcnBase => palette.field_border,
+            Style::Base => palette.field_border,
             Style::GitHub => palette.surface_pressed,
         };
         SwitchColors {
@@ -303,8 +303,8 @@ fn project_onto_kit(kit: &mut KitTheme, theme: UiTheme) {
     // GNOME's rounded-window-corners extension owns the outer corner clip, so
     // the client surface stays square and avoids a second, competing radius.
     kit.window_radius = px(0.0);
-    // Fluent and GitHub are flat control languages; shadcn is the elevated one.
-    kit.shadow = theme.style == Style::ShadcnBase;
+    // Fluent and GitHub are flat control languages; Base is the elevated one.
+    kit.shadow = theme.style == Style::Base;
     kit.focus_ring = true;
 }
 
@@ -348,12 +348,12 @@ mod tests {
     #[test]
     fn widget_style_and_color_theme_resolve_independently() {
         let fluent = UiTheme::new(Style::Fluent, Theme::NeutralDark);
-        let shadcn = UiTheme::new(Style::ShadcnBase, Theme::NeutralDark);
-        assert_eq!(fluent.color, shadcn.color);
-        assert_ne!(fluent.radius.card, shadcn.radius.card);
-        let github_light = UiTheme::new(Style::ShadcnBase, Theme::GitHubLight);
-        assert_eq!(shadcn.radius, github_light.radius);
-        assert_ne!(shadcn.color.canvas, github_light.color.canvas);
+        let base = UiTheme::new(Style::Base, Theme::NeutralDark);
+        assert_eq!(fluent.color, base.color);
+        assert_ne!(fluent.radius.card, base.radius.card);
+        let github_light = UiTheme::new(Style::Base, Theme::GitHubLight);
+        assert_eq!(base.radius, github_light.radius);
+        assert_ne!(base.color.canvas, github_light.color.canvas);
     }
 
     #[test]
@@ -369,27 +369,27 @@ mod tests {
     #[test]
     fn styles_change_switch_treatment_without_changing_the_palette() {
         let fluent = UiTheme::new(Style::Fluent, Theme::NeutralDark);
-        let shadcn = UiTheme::new(Style::ShadcnBase, Theme::NeutralDark);
+        let base = UiTheme::new(Style::Base, Theme::NeutralDark);
         let github = UiTheme::new(Style::GitHub, Theme::NeutralDark);
 
-        assert_eq!(fluent.color, shadcn.color);
-        assert_eq!(shadcn.color, github.color);
-        assert_ne!(fluent.switch, shadcn.switch);
-        assert_ne!(shadcn.switch, github.switch);
-        assert_ne!(fluent.button_radius, shadcn.button_radius);
+        assert_eq!(fluent.color, base.color);
+        assert_eq!(base.color, github.color);
+        assert_ne!(fluent.switch, base.switch);
+        assert_ne!(base.switch, github.switch);
+        assert_ne!(fluent.button_radius, base.button_radius);
         assert_ne!(fluent.button_radius, github.button_radius);
-        assert_ne!(fluent.card_padding, shadcn.card_padding);
-        assert_ne!(fluent.row_padding_y, shadcn.row_padding_y);
+        assert_ne!(fluent.card_padding, base.card_padding);
+        assert_ne!(fluent.row_padding_y, base.row_padding_y);
         assert_ne!(fluent.group_header, github.group_header);
 
-        assert_eq!(shadcn.switch_colors().track_on, shadcn.color.accent);
+        assert_eq!(base.switch_colors().track_on, base.color.accent);
         assert_eq!(github.switch_colors().track_on, github.color.success);
     }
 
     #[test]
     fn switch_pairs_meet_non_text_contrast_in_every_palette_and_style() {
         for theme in Theme::ALL {
-            for style in [Style::Fluent, Style::ShadcnBase, Style::GitHub] {
+            for style in [Style::Fluent, Style::Base, Style::GitHub] {
                 let ui = UiTheme::new(style, theme);
                 let colors = ui.switch_colors();
                 for (state, thumb, track) in [
@@ -409,10 +409,10 @@ mod tests {
 
     #[test]
     fn flat_and_elevated_styles_project_to_the_native_shadow_switch() {
-        for style in [Style::Fluent, Style::ShadcnBase, Style::GitHub] {
+        for style in [Style::Fluent, Style::Base, Style::GitHub] {
             let mut native = KitTheme::default();
             project_onto_kit(&mut native, UiTheme::new(style, Theme::NeutralDark));
-            assert_eq!(native.shadow, style == Style::ShadcnBase);
+            assert_eq!(native.shadow, style == Style::Base);
         }
     }
 
@@ -421,7 +421,7 @@ mod tests {
         for theme in Theme::ALL {
             let palette = theme.palette();
             let mut native = KitTheme::default();
-            project_onto_kit(&mut native, UiTheme::new(Style::ShadcnBase, theme));
+            project_onto_kit(&mut native, UiTheme::new(Style::Base, theme));
             assert_eq!(native.colors.window_border, palette.border_subtle.hsla());
             let quiet = contrast(palette.border_subtle, palette.canvas);
             let strong = contrast(palette.border_strong, palette.canvas);

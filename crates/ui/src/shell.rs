@@ -14,16 +14,18 @@ use gamemanager_ui_kit::backend::component::{Icon, Sizable as _, StyledExt as _,
 use gamemanager_ui_kit::backend::prelude::FluentBuilder as _;
 use gamemanager_ui_kit::backend::px;
 use gamemanager_ui_kit::backend::{
-    AnyElement, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, PathPromptOptions,
-    Render, Styled as _, Subscription, Window, WindowBounds, WindowDecorations, WindowOptions,
+    AnyElement, AppContext as _, Bounds, Context, Entity, ExternalPaths, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
+    PathPromptOptions, Render, Styled as _, Subscription, Window, WindowBounds, WindowDecorations,
+    WindowOptions,
 };
 use smol::Timer;
 
 use gamemanager_api::{
     ApiError, Component, ComponentSummary, DesignSystem, Event, GameSummary, Level, LibrarySort,
-    LibraryView, Message, OperationProgress, OrphanProfile, Preferences, PythonSummary, RunnerKind,
-    ScanRequest, ScanSelection, Snapshot, ThemePreference, WinePrefixSummary, WineSummary,
+    LibraryView, Message, OperationProgress, Preferences, ProfileSummary, PythonSummary,
+    RunnerKind, ScanRequest, ScanSelection, Snapshot, ThemePreference, WinePrefixSummary,
+    WineSummary,
 };
 
 use gamemanager_ui_components as ui;
@@ -67,7 +69,49 @@ pub(super) enum SettingsTab {
     General,
     Components,
     Python,
+    Profiles,
     Maintenance,
+}
+
+/// The lazy profile listing behind the Profiles tab.
+///
+/// Large profile size walks run here, outside the global operation gate, so the
+/// rest of the application stays usable while the list is being read. A
+/// generation counter drops results from an older tab visit.
+#[derive(Default)]
+pub(super) struct ProfilesState {
+    pub(super) items: Vec<ProfileSummary>,
+    pub(super) pending: bool,
+    pub(super) loaded: bool,
+    pub(super) error: Option<String>,
+    generation: u64,
+}
+
+impl ProfilesState {
+    pub(super) fn begin(&mut self) -> u64 {
+        self.pending = true;
+        self.error = None;
+        self.generation = self.generation.wrapping_add(1);
+        self.generation
+    }
+
+    /// Applies only the newest request. Returns false for a stale response.
+    pub(super) fn finish(&mut self, generation: u64, result: Result<Event, ApiError>) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.pending = false;
+        match result {
+            Ok(Event::ProfilesListed(items)) => {
+                self.items = items;
+                self.loaded = true;
+                self.error = None;
+            }
+            Ok(_) => self.error = Some("Unexpected profile response".into()),
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        true
+    }
 }
 
 /// The one modal currently owning draft state.
@@ -131,7 +175,7 @@ pub(super) struct Desktop {
     pub(super) context: Arc<dyn gamemanager_api::Context>,
     pub(super) games: Vec<GameSummary>,
     pub(super) components: Vec<ComponentSummary>,
-    pub(super) orphan_profiles: Vec<OrphanProfile>,
+    pub(super) profiles: ProfilesState,
     pub(super) wine: WineSummary,
     pub(super) wine_list: Vec<WinePrefixSummary>,
     pub(super) python: PythonSummary,
@@ -198,7 +242,7 @@ impl Desktop {
             context,
             games: Vec::new(),
             components: Vec::new(),
-            orphan_profiles: Vec::new(),
+            profiles: ProfilesState::default(),
             wine: WineSummary {
                 directory: PathBuf::new(),
                 ready: false,
@@ -328,7 +372,6 @@ impl Desktop {
             .collect();
         self.games = snapshot.games;
         self.components = snapshot.components;
-        self.orphan_profiles = snapshot.orphan_profiles;
         self.wine = snapshot.wine;
         self.wine_list = snapshot.wine_list;
         self.python = snapshot.python;
@@ -484,16 +527,24 @@ impl Desktop {
                 .on_close(move |_, _, cx| {
                     let app = app.clone();
                     cx.defer(move |cx| {
-                        app.update(cx, |this, cx| {
-                            this.dialog = None;
-                            this.editor = None;
-                            this.scan = None;
-                            this.error = None;
-                            cx.notify();
-                        })
+                        app.update(cx, Self::clear_dialog);
                     });
                 })
         });
+        cx.notify();
+    }
+
+    /// A programmatic close does not call the kit's `on_close` callback.
+    pub(super) fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.close_dialog(cx);
+        self.clear_dialog(cx);
+    }
+
+    fn clear_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.editor = None;
+        self.scan = None;
+        self.error = None;
         cx.notify();
     }
 
@@ -634,9 +685,7 @@ impl Desktop {
                             |this, result, window, cx| match result {
                                 Ok(Event::GameRemoved { .. }) => {
                                     if this.dialog == Some(DialogKind::Game) {
-                                        this.dialog = None;
-                                        this.editor = None;
-                                        window.close_dialog(cx);
+                                        this.dismiss_dialog(window, cx);
                                     }
                                     this.refresh(window, cx);
                                 }
@@ -650,47 +699,85 @@ impl Desktop {
         });
     }
 
-    pub(super) fn delete_orphan_profile(
+    /// Confirms and removes one unused profile.
+    ///
+    /// The UI only exposes this for rows without a game title, but the backend
+    /// revalidates that the profile is genuinely unused before removing
+    /// anything. A failure reloads the list in case the row was stale.
+    pub(super) fn delete_unused_profile(
         &mut self,
         id: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy.is_some() {
+        if self.busy.is_some() || self.profiles.pending {
+            return;
+        }
+        let Some(profile) = self
+            .profiles
+            .items
+            .iter()
+            .find(|profile| profile.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        if profile.game_title.is_some() {
+            self.notify(
+                Notification::warning("This profile belongs to a game and cannot be deleted here."),
+                window,
+                cx,
+            );
+            return;
+        }
+        if !profile.exists {
+            self.notify(
+                Notification::warning("This profile folder is not available to delete."),
+                window,
+                cx,
+            );
             return;
         }
         let app = cx.entity();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let app = app.clone();
             alert
-                .title("Delete unused profile?")
-                .description(format!(
-                    "This permanently deletes profile {id} and its saves. This cannot be undone."
-                ))
-                .ok_text("Delete")
+                .title(format!("Delete unused profile {id}?"))
+                .description(
+                    "This permanently removes the profile folder and every save inside it. \
+                     Close any game that may still be using it first. This cannot be undone.",
+                )
+                .ok_text("Delete profile")
                 .ok_variant(gpui::component::button::ButtonVariant::Danger)
                 .cancel_text("Cancel")
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
-                    let profile_id = id;
                     app.update(cx, |this, cx| {
                         this.work(
                             "Deleting unused profile…",
                             window,
                             cx,
-                            Message::RemoveOrphanProfile { id: profile_id },
+                            Message::RemoveOrphanProfile { id },
                             move |this, result, window, cx| match result {
                                 Ok(Event::OrphanProfileRemoved { .. }) => {
-                                    this.status = format!("Deleted unused profile {profile_id}");
+                                    this.status = format!("Deleted unused profile {id}");
                                     this.notify(
                                         Notification::success(this.status.clone()),
                                         window,
                                         cx,
                                     );
-                                    this.refresh(window, cx);
+                                    this.load_profiles(window, cx);
                                 }
-                                Ok(_) => this.fail("Unexpected profile response", window, cx),
-                                Err(error) => this.fail(error.to_string(), window, cx),
+                                Ok(_) => {
+                                    this.fail("Unexpected profile response", window, cx);
+                                    this.load_profiles(window, cx);
+                                }
+                                Err(error) => {
+                                    let message = error.to_string();
+                                    this.notify(Notification::error(message.clone()), window, cx);
+                                    this.fail(message, window, cx);
+                                    this.load_profiles(window, cx);
+                                }
                             },
                         );
                     });
@@ -743,9 +830,7 @@ impl Desktop {
             |this, result, window, cx| match result {
                 Ok(Event::GameSaved { id }) => {
                     this.selected = Some(id);
-                    this.dialog = None;
-                    this.editor = None;
-                    window.close_dialog(cx);
+                    this.dismiss_dialog(window, cx);
                     this.refresh(window, cx);
                 }
                 Ok(_) => this.fail("Unexpected save response", window, cx),
@@ -1047,13 +1132,92 @@ impl Desktop {
                 Ok(Event::Imported { count }) => {
                     this.status = format!("Imported {count} games");
                     this.notify(Notification::success(this.status.clone()), window, cx);
-                    this.dialog = None;
-                    this.scan = None;
-                    window.close_dialog(cx);
+                    this.dismiss_dialog(window, cx);
                     this.refresh(window, cx);
                 }
                 Ok(_) => this.fail("Unexpected import response", window, cx),
                 Err(error) => this.fail(error.to_string(), window, cx),
+            },
+        );
+    }
+
+    /// Imports paths handed over by the platform's real file-drop event.
+    ///
+    /// Direct import is deliberately narrow: the application decides which
+    /// files and package directories it recognizes, and reports the rest as
+    /// skipped. An ordinary folder of games still belongs in Scan.
+    pub(super) fn import_dropped_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            cx.notify();
+            return;
+        }
+        if self.dialog.is_some() {
+            self.notify(
+                Notification::info("Close the open dialog before importing dropped items."),
+                window,
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        if self.busy.is_some() {
+            self.notify(
+                Notification::warning("Finish the current task before importing dropped items."),
+                window,
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        if !self.loaded {
+            self.notify(
+                Notification::warning("Refresh the library before importing dropped items."),
+                window,
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        let count = paths.len();
+        let label = if count == 1 {
+            "Importing dropped item…".to_owned()
+        } else {
+            format!("Importing {count} dropped items…")
+        };
+        self.work(
+            label,
+            window,
+            cx,
+            Message::ImportPaths(paths),
+            |this, result, window, cx| match result {
+                Ok(Event::PathsImported {
+                    added,
+                    duplicates,
+                    skipped,
+                }) => {
+                    let summary = import_paths_summary(added, duplicates, skipped);
+                    this.status = summary.clone();
+                    let notification = match (added, skipped) {
+                        (0, 0) => Notification::info(summary),
+                        (0, _) => Notification::warning(summary),
+                        _ => Notification::success(summary),
+                    };
+                    this.notify(notification, window, cx);
+                    if added > 0 {
+                        this.refresh_preserving(None, window, cx);
+                    }
+                }
+                Ok(_) => this.fail("Unexpected import response", window, cx),
+                Err(error) => {
+                    let message = error.to_string();
+                    this.notify(Notification::error(message.clone()), window, cx);
+                    this.fail(message, window, cx);
+                }
             },
         );
     }
@@ -1075,6 +1239,48 @@ impl Desktop {
         self.dialog = Some(DialogKind::Settings);
         self.settings_tab = SettingsTab::General;
         self.open_dialog("Settings", dialog_width(window, 840.0), window, cx);
+    }
+
+    /// Switches settings tabs and loads profiles only when that tab opens.
+    pub(super) fn select_settings_tab(
+        &mut self,
+        tab: SettingsTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_tab == tab {
+            return;
+        }
+        self.settings_tab = tab;
+        cx.notify();
+        if tab == SettingsTab::Profiles {
+            self.load_profiles(window, cx);
+        }
+    }
+
+    /// Reads the unified profile list without taking the global operation lock.
+    ///
+    /// A request already in flight is left alone. Results are generation-tagged
+    /// so closing and reopening Settings can never apply an older listing over a
+    /// newer one.
+    pub(super) fn load_profiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.profiles.pending {
+            return;
+        }
+        let generation = self.profiles.begin();
+        cx.notify();
+        let context = self.context.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { context.dispatch(Message::ListProfiles) })
+                .await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                if this.profiles.finish(generation, result) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn prepare_wine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1456,11 +1662,15 @@ impl Render for Desktop {
         let theme: UiTheme = *active(cx);
         let view = cx.entity();
         let page = library_page(self, &view, window, &theme);
+        let show_drop_target = self.dialog.is_none() && !self.busy();
         gpui::div()
             .size_full()
             .v_flex()
             .track_focus(&self.focus)
             .key_context("GameLibrary")
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.import_dropped_paths(paths.paths().to_vec(), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 if this.dialog.is_none() {
                     this.search.read(cx).focus_handle(cx).focus(window, cx);
@@ -1505,7 +1715,16 @@ impl Render for Desktop {
                     .min_h_0()
                     .w_full()
                     .bg(theme.color.canvas.hsla())
-                    .child(page)
+                    .child(
+                        gpui::div()
+                            .v_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .relative()
+                            .child(page)
+                            .when(show_drop_target, |this| this.child(drop_overlay(&theme))),
+                    )
                     .when_some(
                         self.progress.clone().filter(|_| self.dialog.is_none()),
                         |this, progress| this.child(operation_bar(&progress, &theme)),
@@ -1533,7 +1752,7 @@ pub(super) fn palette_for(preference: ThemePreference) -> Theme {
 fn style_for(design_system: DesignSystem) -> Style {
     match design_system {
         DesignSystem::Fluent => Style::Fluent,
-        DesignSystem::ShadcnBase => Style::ShadcnBase,
+        DesignSystem::Base => Style::Base,
         DesignSystem::GitHub => Style::GitHub,
     }
 }
@@ -1604,6 +1823,94 @@ fn title_bar(app: &Desktop, view: &Entity<Desktop>, theme: &UiTheme) -> AnyEleme
                 ),
         )
         .into_any_element()
+}
+
+/// The drop affordance for platform file drags.
+///
+/// It stays mounted but hidden, so `drag_over` can reveal it from the typed
+/// `ExternalPaths` payload. That avoids treating unrelated internal kit drags
+/// as file drops. It deliberately has no mouse or click listeners, so it does
+/// not close over library interactions.
+fn drop_overlay(theme: &UiTheme) -> AnyElement {
+    let backdrop = theme.color.canvas.hsla().alpha(0.88);
+    gpui::div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .invisible()
+        .drag_over::<ExternalPaths>(move |style, _, _, _| style.visible().bg(backdrop))
+        .child(
+            gpui::div()
+                .v_flex()
+                .items_center()
+                .gap(px(theme.space.sm))
+                .w(px(420.0))
+                .p(px(theme.space.xl))
+                .rounded(px(theme.radius.card))
+                .border_2()
+                .border_dashed()
+                .border_color(theme.color.accent.hsla())
+                .bg(theme.color.surface_raised.hsla())
+                .shadow_lg()
+                .child(
+                    gpui::div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(56.0))
+                        .rounded_full()
+                        .bg(theme.color.accent_soft.hsla())
+                        .child(
+                            Icon::new(IconName::FolderDown)
+                                .size(px(26.0))
+                                .text_color(theme.color.accent.hsla()),
+                        ),
+                )
+                .child(
+                    gpui::div()
+                        .text_size(px(theme.text.title))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.color.text.hsla())
+                        .child("Drop to import"),
+                )
+                .child(
+                    gpui::div()
+                        .max_w(px(340.0))
+                        .text_center()
+                        .text_size(px(theme.text.label))
+                        .line_height(px(19.0))
+                        .text_color(theme.color.text_secondary.hsla())
+                        .child(
+                            "Game files and supported game folders are added directly. \
+                             For a folder of games, use Scan.",
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+/// One line that states exactly what a direct path import changed.
+pub(super) fn import_paths_summary(added: usize, duplicates: usize, skipped: usize) -> String {
+    let mut parts = Vec::new();
+    if added > 0 {
+        let noun = if added == 1 { "game" } else { "games" };
+        parts.push(format!("Imported {added} {noun}"));
+    } else {
+        parts.push("No new games added".into());
+    }
+    if duplicates > 0 {
+        parts.push(format!("{duplicates} already in your library"));
+    }
+    if skipped > 0 {
+        parts.push(format!("{skipped} skipped"));
+    }
+    let mut summary = parts.join(" · ");
+    if added == 0 && skipped > 0 {
+        summary.push_str(". Use Scan for a folder of games.");
+    }
+    summary
 }
 
 pub(super) fn operation_bar(progress: &ProgressView, theme: &UiTheme) -> AnyElement {

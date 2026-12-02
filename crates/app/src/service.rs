@@ -1,22 +1,22 @@
 //! Application service: the single implementation of the UI-facing API.
 
-use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use gamemanager_api::{
     ApiError, ComponentAction, ComponentSummary, Context, Event, GameDraft, GameSummary,
-    LaunchOutcome, Message, OperationProgress, OrphanProfile, PythonSummary, ScanCandidate,
+    LaunchOutcome, Message, OperationProgress, ProfileSummary, PythonSummary, ScanCandidate,
     ScanEntry, ScanRequest, ScanSelection, Snapshot, WinePrefixSummary, WineSummary,
 };
 use gamemanager_config::{DEFINITIONS, Paths};
 use gamemanager_core::{
-    Component, Game, LaunchTarget, NewGame, NwjsEntry, RunnerKind, invalid, validate_game_prefix,
+    Component, Game, LaunchTarget, NewGame, RunnerKind, invalid, validate_game_prefix,
 };
 use gamemanager_log as logging;
 use gamemanager_plugin::{self as plugin, Registry};
 use gamemanager_sandbox::LaunchContext;
 
+use crate::covers;
 use crate::library::Library;
 use crate::scan;
 
@@ -51,13 +51,6 @@ impl Service {
         let components = self.component_summaries();
         let wine = self.wine_summary();
         let wine_list = self.wine_list()?;
-        let orphan_profiles = self
-            .library
-            .orphan_profiles(&games)?
-            .into_iter()
-            .map(|(id, directory)| OrphanProfile { id, directory })
-            .collect();
-        let covers = discover_covers(&games);
         let games: Vec<GameSummary> = games
             .into_iter()
             .map(|game| {
@@ -66,7 +59,7 @@ impl Service {
                         .iter()
                         .any(|prefix| prefix.id == *id && prefix.ready)
                 });
-                summary(&self.library, &components, wine_ready, &covers, game)
+                summary(&self.library, &components, wine_ready, game)
             })
             .collect();
         logging::debug!(
@@ -78,7 +71,6 @@ impl Service {
         Ok(Snapshot {
             games,
             components,
-            orphan_profiles,
             wine,
             wine_list,
             python: self.python_summary(),
@@ -281,6 +273,56 @@ impl Service {
         Ok(count)
     }
 
+    /// Imports directly selected files, package directories, manifests, and HTML
+    /// pages. Unrecognized inputs are reported as skipped instead of failing the
+    /// batch; storage failures remain normal errors.
+    fn import_paths(&self, paths: Vec<PathBuf>) -> Result<Event, ApiError> {
+        logging::info!("importing {} selected paths", paths.len());
+        let mut entries = Vec::new();
+        let mut skipped = 0usize;
+        for path in paths {
+            match LaunchTarget::detect(&path) {
+                Ok(Some(target)) if persistable(&target) => {
+                    entries.push(NewGame::from_target(suggested_title(&target), target));
+                }
+                Ok(Some(_)) => {
+                    logging::debug!(
+                        "skipping non-UTF-8 path {} because library storage is UTF-8",
+                        path.display()
+                    );
+                    skipped += 1;
+                }
+                Ok(None) => {
+                    logging::debug!("skipping unrecognized path {}", path.display());
+                    skipped += 1;
+                }
+                Err(error) => {
+                    logging::debug!("skipping unreadable path {}: {error}", path.display());
+                    skipped += 1;
+                }
+            }
+        }
+        let recognized = entries.len();
+        let added = self.library.add(entries)?.len();
+        let duplicates = recognized - added;
+        logging::info!("imported paths: added={added} duplicates={duplicates} skipped={skipped}");
+        Ok(Event::PathsImported {
+            added,
+            duplicates,
+            skipped,
+        })
+    }
+
+    /// Lists active and unused profiles with apparent sizes. This is the only
+    /// request that walks profile contents, keeping normal snapshots cheap.
+    fn list_profiles(&self) -> Result<Event, ApiError> {
+        logging::info!("listing profiles");
+        let games = self.library.list()?;
+        let profiles: Vec<ProfileSummary> = self.library.profiles(&games)?;
+        logging::debug!("listed {} profiles", profiles.len());
+        Ok(Event::ProfilesListed(profiles))
+    }
+
     fn component(
         &self,
         component: Component,
@@ -336,11 +378,13 @@ impl Context for Service {
                 logging::info!("removed unused profile id={id}");
                 Ok(Event::OrphanProfileRemoved { id })
             }
+            Message::ListProfiles => self.list_profiles(),
             Message::Launch { id } => self.launch(id),
             Message::Scan(request) => self.scan(request),
             Message::Import(selections) => self
                 .import(selections)
                 .map(|count| Event::Imported { count }),
+            Message::ImportPaths(paths) => self.import_paths(paths),
             Message::Component { component, action } => self.component(component, action, progress),
             Message::PrepareWine => {
                 progress(OperationProgress::Working {
@@ -383,6 +427,21 @@ impl Context for Service {
     }
 }
 
+/// Library storage is UTF-8; a non-UTF-8 canonical path cannot be persisted, so
+/// importing it would poison the whole transactional batch.
+fn persistable(target: &LaunchTarget) -> bool {
+    target.path().to_str().is_some() && target.directory().to_str().is_some()
+}
+
+fn suggested_title(target: &LaunchTarget) -> String {
+    let title = GameSummary::title_for(target.path());
+    if title.trim().is_empty() {
+        "Untitled game".to_owned()
+    } else {
+        title
+    }
+}
+
 fn prepare(draft: GameDraft) -> io::Result<NewGame> {
     let target = if draft.explicit_runner {
         target_for(&draft)?
@@ -415,24 +474,12 @@ fn target_for(draft: &GameDraft) -> io::Result<LaunchTarget> {
                 .ok_or_else(|| invalid("external command is required"))?,
             input: draft.entry.clone(),
         }),
-        RunnerKind::Nwjs => Ok(LaunchTarget::Nwjs {
-            entry: if gamemanager_core::is_html(&draft.entry) {
-                NwjsEntry::Html {
-                    document: draft.entry.clone(),
-                }
-            } else {
-                let root = if draft
-                    .entry
-                    .file_name()
-                    .is_some_and(|name| name == "package.json")
-                {
-                    draft.entry.parent().unwrap_or(&draft.entry).to_path_buf()
-                } else {
-                    draft.entry.clone()
-                };
-                NwjsEntry::Package { root }
-            },
-        }),
+        RunnerKind::Nwjs => match LaunchTarget::detect(&draft.entry)? {
+            Some(target @ LaunchTarget::Nwjs { .. }) => Ok(target),
+            _ => Err(invalid(
+                "NW.js entry must be a package directory, package.json, or an HTML file",
+            )),
+        },
     }
 }
 
@@ -440,7 +487,6 @@ fn summary(
     library: &Library,
     components: &[ComponentSummary],
     wine_ready: bool,
-    covers: &HashMap<u64, PathBuf>,
     game: Game,
 ) -> GameSummary {
     let (entry, command) = match &game.target {
@@ -459,6 +505,7 @@ fn summary(
     });
     let missing_wine = game.target.kind() == RunnerKind::Umu && !wine_ready;
     let needs_setup = missing_component || missing_wine;
+    let cover_image = covers::discover(&game, library.root());
     GameSummary {
         id: game.id,
         title: game.title,
@@ -468,31 +515,9 @@ fn summary(
         command,
         arguments: game.arguments,
         cover: game.cover,
-        cover_image: covers.get(&game.id).cloned(),
+        cover_image,
         profile: library.profile(game.id),
         needs_setup,
         wine_prefix: game.wine_prefix,
     }
-}
-
-fn discover_covers(games: &[Game]) -> HashMap<u64, PathBuf> {
-    let mut covers = HashMap::new();
-    for game in games {
-        let cover = game
-            .cover
-            .as_ref()
-            .filter(|path| path.is_file())
-            .cloned()
-            .or_else(|| match &game.target {
-                LaunchTarget::Nwjs {
-                    entry: NwjsEntry::Package { root },
-                } => gamemanager_config::package_icon(root),
-                _ => None,
-            })
-            .or_else(|| gamemanager_config::discover_cover(&game.root));
-        if let Some(cover) = cover {
-            covers.insert(game.id, cover);
-        }
-    }
-    covers
 }

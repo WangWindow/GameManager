@@ -12,6 +12,7 @@ gamemanager-core = { workspace = true }
 gamemanager-log = { workspace = true }
 gamemanager-plugin = { workspace = true }
 gamemanager-sandbox = { workspace = true }
+icoextract_rs = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 tempfile = { workspace = true }

@@ -155,7 +155,7 @@ impl Runner for Nwjs {
                 "NW.js runner received a non-NW.js target",
             ));
         };
-        crate::nwjs::prepare(game, entry, context)
+        gamemanager_plugin_nwjs::prepare(game, entry, context)
     }
 
     fn outcome(&self) -> LaunchOutcome {
@@ -171,7 +171,7 @@ impl Runner for Umu {
     }
 
     fn prepare(&self, game: &Game, context: &LaunchContext) -> io::Result<Command> {
-        crate::umu::prepare(game, context)
+        gamemanager_plugin_umu::prepare(game, context)
     }
 
     fn outcome(&self) -> LaunchOutcome {

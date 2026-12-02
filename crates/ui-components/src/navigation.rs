@@ -41,6 +41,9 @@ use gamemanager_ui_kit::backend::{
     StyleRefinement, Styled, Window, px,
 };
 
+use crate::button::apply_selected_style;
+use crate::theme::UiTheme;
+
 /// Vertically stacked disclosure items that expand to reveal content.
 pub use gamemanager_ui_kit::backend::component::accordion::{Accordion, AccordionItem};
 /// A trail of links ending at the current location.
@@ -154,13 +157,16 @@ impl MenuBarItem {
         self
     }
 
-    fn render(&self, bar_id: &SharedString, index: usize) -> AnyElement {
+    fn render(&self, bar_id: &SharedString, index: usize, theme: &UiTheme) -> AnyElement {
         let id = ElementId::Name(format!("{}-item-{index}", bar_id.as_ref()).into());
         let mut button = Button::new(id)
             .ghost()
             .label(self.label.clone())
             .disabled(self.disabled)
             .selected(self.selected);
+        if self.selected && !self.disabled {
+            button = apply_selected_style(button, theme);
+        }
         if let Some(icon) = self.icon {
             button = button.icon(Icon::new(icon));
         }
@@ -293,11 +299,12 @@ impl RenderOnce for MenuBar {
         if let Some(label) = aria_label {
             bar = bar.aria_label(label);
         }
+        let theme = crate::theme::active(cx);
         bar.children(
             items
                 .iter()
                 .enumerate()
-                .map(|(index, item)| item.render(&id, index)),
+                .map(|(index, item)| item.render(&id, index, theme)),
         )
         .children(children)
     }

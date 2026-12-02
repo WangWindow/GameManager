@@ -20,7 +20,7 @@ fn determinate_progress_has_a_finite_percentage() {
 
 #[test]
 fn per_control_styles_do_not_modify_preset_tokens() {
-    for style in [Style::Fluent, Style::ShadcnBase, Style::GitHub] {
+    for style in [Style::Fluent, Style::Base, Style::GitHub] {
         let theme = UiTheme::new(style, Theme::NeutralDark);
         let color_override = Color::rgb(0x375975).hsla();
         let mut base = badge(&theme, Tone::Info, "Default");
