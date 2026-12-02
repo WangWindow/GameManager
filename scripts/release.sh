@@ -32,12 +32,18 @@ esac
 }
 
 version=$(awk '
-    $0 == "[package]" { inside = 1; next }
-    inside && /^\[/ { exit }
-    inside && $1 == "version" {
-        gsub(/"/, "", $3)
-        print $3
-        exit
+    /^\[/ { section = $0; next }
+    $1 == "version" {
+        if (section == "[package]") package_version = $3
+        if (section == "[workspace.package]") workspace_version = $3
+    }
+    section == "[package]" && $1 == "version.workspace" && $3 == "true" {
+        inherits_version = 1
+    }
+    END {
+        version = inherits_version ? workspace_version : package_version
+        gsub(/"/, "", version)
+        print version
     }
 ' Cargo.toml)
 [ -n "$version" ] || {
