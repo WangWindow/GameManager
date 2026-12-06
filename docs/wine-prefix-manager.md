@@ -13,34 +13,30 @@ file schema or integrating with an installed Bottles instance.
   and `drive_c`.
 - Prefix creation, repair, `winecfg`, and running a selected Windows program
   already run through UMU.
-- Named prefixes can be created and listed, but cannot yet be deleted in
-  GameManager. Repair runs `wineboot`; it is not a settings editor.
+- Named prefixes can be created, listed, repaired, and deleted. Repair runs
+  `wineboot`; it is not a settings editor.
 - There is no per-prefix configuration yet. Every launch currently inherits the
   host environment except for the keys that UMU and the sandbox explicitly set.
 
-## Planned: named prefix lifecycle
+## Named prefix lifecycle
 
-Part of the game library and components stage. Keep the existing default prefix
-and do not change Proton or Steam Runtime management.
-
-- **Create and inspect:** Keep named prefix creation and list each prefix's
-  path, readiness, and linked games. A prefix with no linked games is not
+- **Create and inspect:** Named prefixes are created explicitly and listed
+  with their path and readiness. A prefix with no linked games is not
   necessarily idle.
-- **Update:** Edit prefix settings separately from repair. Keep the stored ID
-  and directory stable; saving settings must not run `wineboot`.
-- **Delete:** Only allow explicit deletion of managed, named prefixes. Block
-  deletion if a game references the prefix or a known game or Wine tool is
-  still using it. Recheck those conditions during deletion, not just when
-  rendering the button. The confirmation shows the prefix path and warns that
-  its registry, `drive_c`, and any saves inside it will be permanently removed.
-  Do not delete a symlink target, shared runtime, or per-game profile. Do not
-  reassign games to the default prefix automatically.
+- **Update:** Repair runs `wineboot -u`; per-prefix settings are still a
+  separate planned feature and must not trigger `wineboot`.
+- **Delete:** `Message::RemoveWinePrefix` removes only a managed, named
+  prefix. The service holds the component lock and the profile-use lock, then
+  checks game references under the library lock. The plugin rejects symlinks,
+  scans readable process environments for `WINEPREFIX` or
+  `STEAM_COMPAT_DATA_PATH`, and refuses a detected running process. The
+  default prefix cannot be deleted, and games are never reassigned.
 
-Verify with temporary prefixes: linked and known-running prefixes cannot be
-deleted; deleting an unlinked, idle prefix leaves the default prefix, shared
-runtime, and game profiles unchanged. A detached process cannot always be
-detected, so the UI must not claim a prefix is safe merely because no process
-was observed.
+A process started outside GameManager, a wrapper that clears its environment,
+or an unreadable non-dumpable process can still be missed. The UI confirmation
+must say that GameManager checks processes it started; it is not a guarantee
+that every Wine process is idle. A process that starts after the scan is fenced
+by the profile-use lock only for GameManager launches and Wine tools.
 
 ## Proposed model
 

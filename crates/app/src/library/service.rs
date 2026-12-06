@@ -295,6 +295,30 @@ impl Library {
         })
     }
 
+    /// Deletes an unlinked named Wine prefix while holding the library lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a game still references the prefix, or if the
+    /// caller's removal callback fails. The library snapshot is not changed.
+    pub fn remove_wine_prefix(
+        &self,
+        id: &str,
+        remove: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        store::mutate(&self.paths, |snapshot| {
+            if snapshot
+                .games
+                .iter()
+                .any(|game| game.wine_prefix.as_deref() == Some(id))
+            {
+                return Err(invalid("Wine prefix is assigned to a game"));
+            }
+            remove()?;
+            Ok(((), false))
+        })
+    }
+
     /// Removes only metadata. Reimporting receives a new profile ID.
     ///
     /// # Errors

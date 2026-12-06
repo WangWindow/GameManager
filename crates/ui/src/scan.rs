@@ -1,0 +1,267 @@
+//! Scan dialog: choose a folder, review candidates, and import selected entries.
+
+use std::path::PathBuf;
+
+use cpui::{FileDialog, Ui};
+
+use gamemanager_api::{
+    MAX_DEPTH, MAX_EXCLUSIONS, Message, RunnerKind, ScanCandidate, ScanOptions, ScanRequest,
+    ScanSelection,
+};
+
+use crate::app::GameManager;
+use crate::jobs::MessageJob;
+
+/// One scan session, kept while the dialog is open.
+pub(crate) struct ScanState {
+    pub(crate) directory_text: String,
+    pub(crate) depth: usize,
+    pub(crate) exclusions: String,
+    pub(crate) preferred: RunnerKind,
+    pub(crate) candidates: Vec<ScanCandidate>,
+    pub(crate) selected: Vec<bool>,
+    pub(crate) entry: Vec<usize>,
+    pub(crate) scanned: bool,
+    pub(crate) scanning: bool,
+    pub(crate) error: Option<String>,
+}
+
+impl ScanState {
+    pub(crate) fn new(options: ScanOptions) -> Self {
+        Self {
+            directory_text: String::new(),
+            depth: options.depth,
+            exclusions: options.exclude.join("\n"),
+            preferred: options.preferred,
+            candidates: Vec::new(),
+            selected: Vec::new(),
+            entry: Vec::new(),
+            scanned: false,
+            scanning: false,
+            error: None,
+        }
+    }
+
+    fn options(&self) -> Result<ScanOptions, String> {
+        let mut exclude = Vec::new();
+        for line in self.exclusions.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            ScanOptions::validate_exclusion(line).map_err(|error| error.to_string())?;
+            exclude.push(line.to_owned());
+        }
+        if self.depth > MAX_DEPTH || exclude.len() > MAX_EXCLUSIONS {
+            return Err("Scan depth must be 0–16 and exclusions at most 64.".into());
+        }
+        Ok(ScanOptions {
+            depth: self.depth,
+            exclude,
+            preferred: self.preferred,
+        })
+    }
+
+    fn selected_count(&self) -> usize {
+        self.candidates
+            .iter()
+            .enumerate()
+            .filter(|(index, candidate)| {
+                !candidate.duplicate && self.selected.get(*index).copied().unwrap_or(false)
+            })
+            .count()
+    }
+
+    fn selections(&self) -> Vec<ScanSelection> {
+        self.candidates
+            .iter()
+            .enumerate()
+            .filter(|(index, candidate)| {
+                !candidate.duplicate && self.selected.get(*index).copied().unwrap_or(false)
+            })
+            .map(|(index, candidate)| ScanSelection {
+                candidate: candidate.clone(),
+                entry: self.entry.get(index).copied().unwrap_or(0),
+            })
+            .collect()
+    }
+}
+
+/// Draws the scan dialog and applies its file-picker result.
+pub(crate) fn scan_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
+    let Some(mut scan) = app.scan.take() else {
+        return;
+    };
+    if !ui.is_dialog_open("scan") {
+        app.scan = None;
+        return;
+    }
+
+    if let Some(paths) = ui.file_dialog_result("scan-folder")
+        && let Some(path) = paths.first()
+    {
+        scan.directory_text = path.to_string_lossy().into_owned();
+    }
+
+    let busy = app.busy.is_some();
+    let mut browse = false;
+    let mut start = false;
+    let mut import = false;
+    let mut close = false;
+
+    ui.dialog("scan").title("Scan a folder").children(|ui| {
+        ui.row().w_fill().gap(6).children(|ui| {
+            ui.text_input(&mut scan.directory_text)
+                .placeholder("/path/to/games")
+                .w_fill();
+            if ui.button("Browse…").small().disabled(busy).clicked() {
+                browse = true;
+            }
+        });
+        ui.row().w_fill().items_center().gap(6).children(|ui| {
+            ui.text("Depth").w_fill();
+            if ui
+                .button("−")
+                .small()
+                .outline()
+                .disabled(scan.depth == 0 || busy)
+                .clicked()
+            {
+                scan.depth = scan.depth.saturating_sub(1);
+            }
+            ui.text(scan.depth);
+            if ui
+                .button("+")
+                .small()
+                .outline()
+                .disabled(scan.depth >= MAX_DEPTH || busy)
+                .clicked()
+            {
+                scan.depth += 1;
+            }
+            ui.select(&mut scan.preferred, &RUNNERS).w(120);
+        });
+        ui.text_input(&mut scan.exclusions)
+            .placeholder("Exclusion regular expressions, one per line")
+            .multiline(3)
+            .w_fill()
+            .disabled(busy);
+        if let Some(message) = &scan.error {
+            ui.alert(message).danger();
+        }
+        if scan.scanning {
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("Scanning folder…").muted();
+            });
+        } else if scan.scanned {
+            let eligible = scan.selected_count();
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.text(format!("{eligible} selected")).muted().w_fill();
+                if ui
+                    .button(format!("Import {eligible}"))
+                    .primary()
+                    .small()
+                    .disabled(eligible == 0 || busy)
+                    .clicked()
+                {
+                    import = true;
+                }
+            });
+            let mut selected = scan.selected.clone();
+            ui.list(scan.candidates.len())
+                .row_height(34)
+                .h(260)
+                .show(|ui, index| {
+                    let candidate = &scan.candidates[index];
+                    let mut checked = selected.get(index).copied().unwrap_or(false);
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        if ui
+                            .checkbox(&mut checked, &candidate.title)
+                            .disabled(candidate.duplicate)
+                            .changed()
+                        {
+                            selected[index] = checked;
+                        }
+                        if candidate.duplicate {
+                            ui.badge("Already imported");
+                        } else {
+                            ui.text(
+                                candidate
+                                    .entries
+                                    .first()
+                                    .map_or("", |entry| entry.runner.label()),
+                            )
+                            .muted();
+                        }
+                    });
+                });
+            scan.selected = selected;
+        }
+        ui.row().w_fill().justify_end().gap(8).children(|ui| {
+            if ui.button("Close").outline().disabled(busy).clicked() {
+                close = true;
+            }
+            if ui
+                .button("Scan")
+                .primary()
+                .disabled(busy || scan.directory_text.trim().is_empty())
+                .clicked()
+            {
+                start = true;
+            }
+        });
+    });
+
+    if browse {
+        ui.show_file_dialog(
+            "scan-folder",
+            FileDialog::open_folder().title("Choose a games folder"),
+        );
+    }
+    if start {
+        match scan.options() {
+            Ok(options) => {
+                let directory = PathBuf::from(scan.directory_text.trim());
+                scan.error = None;
+                scan.scanning = true;
+                scan.scanned = false;
+                scan.candidates.clear();
+                scan.selected.clear();
+                scan.entry.clear();
+                app.scan = Some(scan);
+                app.dispatch_message(
+                    Message::Scan(ScanRequest { directory, options }),
+                    MessageJob::Scan,
+                    "Scanning folder…",
+                );
+                return;
+            }
+            Err(message) => scan.error = Some(message),
+        }
+    }
+    if import {
+        let selections = scan.selections();
+        app.scan = Some(scan);
+        app.dispatch_message(
+            Message::Import(selections),
+            MessageJob::Import,
+            "Importing selected games…",
+        );
+        return;
+    }
+    if close {
+        ui.close_dialog("scan");
+        app.scan = None;
+    } else if ui.is_dialog_open("scan") {
+        app.scan = Some(scan);
+    } else {
+        app.scan = None;
+    }
+}
+
+const RUNNERS: [(RunnerKind, &str); 3] = [
+    (RunnerKind::Native, "Native"),
+    (RunnerKind::Nwjs, "NW.js"),
+    (RunnerKind::Umu, "UMU"),
+];

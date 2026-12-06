@@ -378,7 +378,18 @@ impl Context for Service {
                 });
                 self.prepare_wine_prefix(id)
             }
+            Message::RemoveWinePrefix { id } => {
+                let _component =
+                    plugin::component_lock(&Paths::new(self.root().to_path_buf()).runtimes())?;
+                let _profile = crate::library::profile_use::ProfileUse::lock(self.root())?;
+                self.library
+                    .remove_wine_prefix(&id, || plugin::remove_wine_prefix(self.root(), &id))?;
+                logging::info!("removed Wine prefix {id}");
+                Ok(Event::WinePrefixRemoved { id })
+            }
             Message::RunWineTool { id, program } => {
+                // Fence the spawn against concurrent prefix deletion.
+                let _profile = crate::library::profile_use::ProfileUse::lock(self.root())?;
                 plugin::start_wine_tool(self.root(), id.as_deref(), program.as_deref())
                     .map(|()| Event::WineToolStarted)
                     .map_err(ApiError::from)

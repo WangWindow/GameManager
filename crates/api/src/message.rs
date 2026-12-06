@@ -41,6 +41,10 @@ pub enum Message {
     PrepareWinePrefix {
         id: String,
     },
+    /// Permanently deletes an unlinked, idle named Wine prefix.
+    RemoveWinePrefix {
+        id: String,
+    },
     /// Hands off to UMU, using Wine Configuration when `program` is omitted.
     RunWineTool {
         id: Option<String>,
@@ -67,6 +71,7 @@ impl Message {
             Self::Component { .. } => "Component",
             Self::PrepareWine => "PrepareWine",
             Self::PrepareWinePrefix { .. } => "PrepareWinePrefix",
+            Self::RemoveWinePrefix { .. } => "RemoveWinePrefix",
             Self::RunWineTool { .. } => "RunWineTool",
             Self::InstallPython => "InstallPython",
             Self::ClearLog => "ClearLog",
@@ -103,6 +108,9 @@ pub enum Event {
     ComponentChanged(ComponentSummary),
     WinePrepared(WineSummary),
     WinePrefixPrepared(WinePrefixSummary),
+    WinePrefixRemoved {
+        id: String,
+    },
     WineToolStarted,
     PythonInstalled(PythonSummary),
     LogCleared,
@@ -124,5 +132,12 @@ mod tests {
         );
         assert_eq!(Message::PrepareWine.kind(), "PrepareWine");
         assert_eq!(Message::ClearLog.kind(), "ClearLog");
+        assert_eq!(
+            Message::RemoveWinePrefix {
+                id: "adventure".into()
+            }
+            .kind(),
+            "RemoveWinePrefix"
+        );
     }
 }

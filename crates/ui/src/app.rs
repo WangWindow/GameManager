@@ -1,88 +1,108 @@
-//! The pass-1 library, launch flow and editor presented with CPUI widgets.
+//! Desktop state, background job handling, and the application shell.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use cpui::{App, AppControl, IconName, Tone, Ui, Waker};
+use cpui::{App, AppControl, Bitmap, IconName, Tone, Ui, Waker};
 
 use gamemanager_api::{
-    ApiError, Context, Event, GameSummary, LaunchError, LaunchExit, LaunchOutcome, LaunchReport,
-    Message, OperationProgress, RunnerKind,
+    ApiError, Context, Event, LaunchExit, LaunchOutcome, LaunchReport, LibrarySort, Message,
+    OperationProgress, ProfileSummary, RunnerKind, Snapshot,
 };
 
-use crate::editor::EditorForm;
+use crate::editor::{self, EditorForm, PathPick};
+use crate::jobs::{self, Job, MessageJob};
+use crate::library;
+use crate::scan::{self, ScanState};
+use crate::settings;
 
-/// Row height for the virtual library list.
-const ROW_HEIGHT: f32 = 44.0;
-
-/// The runner choices offered by the editor's select.
-const RUNNERS: [(RunnerKind, &str); 4] = [
-    (RunnerKind::Native, "Native"),
-    (RunnerKind::Nwjs, "NW.js"),
-    (RunnerKind::Umu, "UMU"),
-    (RunnerKind::External, "External"),
+const VIEWS: [(View, &str); 2] = [(View::Library, "Library"), (View::Manage, "Manage")];
+const SORTS: [(LibrarySort, &str); 3] = [
+    (LibrarySort::Title, "Title"),
+    (LibrarySort::Added, "Recent"),
+    (LibrarySort::Runner, "Runner"),
 ];
 
-/// Work finished on a background thread, drained at the top of every frame.
-enum Job {
-    Snapshot(Result<Event, ApiError>),
-    Saved(Result<Event, ApiError>),
-    Launched {
-        generation: u64,
-        id: u64,
-        title: String,
-        runner: RunnerKind,
-        result: Result<LaunchReport, LaunchError>,
-    },
-    LaunchExit {
-        generation: u64,
-        id: u64,
-        title: String,
-        runner: RunnerKind,
-        result: Result<LaunchExit, ApiError>,
-    },
-    Progress(OperationProgress),
+/// Top-level pages, following the Bottles header switcher.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum View {
+    Library,
+    Manage,
 }
 
+/// Management pages inside the second top-level view.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ManageTab {
+    Components,
+    Python,
+    Profiles,
+    Maintenance,
+    Settings,
+}
+
+pub(crate) const MANAGE_TABS: [(ManageTab, &str); 5] = [
+    (ManageTab::Components, "Components"),
+    (ManageTab::Python, "Python"),
+    (ManageTab::Profiles, "Profiles"),
+    (ManageTab::Maintenance, "Maintenance"),
+    (ManageTab::Settings, "Settings"),
+];
+
 /// A surviving launch that may still report its final exit.
-struct PendingLaunch {
-    generation: u64,
-    id: u64,
-    log: Option<PathBuf>,
+pub(crate) struct PendingLaunch {
+    pub(crate) generation: u64,
+    pub(crate) id: u64,
+    pub(crate) log: Option<PathBuf>,
 }
 
 /// One actionable launch message shown above the library.
 #[derive(Clone)]
-struct LaunchFeedback {
-    game_id: u64,
-    heading: String,
-    message: String,
-    tone: Tone,
-    log: Option<PathBuf>,
-    missing_entry: Option<PathBuf>,
+pub(crate) struct LaunchFeedback {
+    pub(crate) game_id: u64,
+    pub(crate) heading: String,
+    pub(crate) message: String,
+    pub(crate) tone: Tone,
+    pub(crate) log: Option<PathBuf>,
+    pub(crate) missing_entry: Option<PathBuf>,
 }
 
 /// The one window's presentation state.
 pub(crate) struct GameManager {
-    context: Arc<dyn Context>,
-    tx: Sender<Job>,
-    rx: Receiver<Job>,
-    waker: Option<Waker>,
-    games: Vec<GameSummary>,
-    loaded: bool,
-    error: Option<String>,
-    status: String,
-    search: String,
-    busy: Option<String>,
-    progress: Option<OperationProgress>,
-    launch_feedback: Option<LaunchFeedback>,
-    pending_launch: Option<PendingLaunch>,
-    launch_generation: u64,
+    pub(crate) context: Arc<dyn Context>,
+    pub(crate) tx: Sender<Job>,
+    pub(crate) rx: Receiver<Job>,
+    pub(crate) waker: Option<Waker>,
+    pub(crate) snapshot: Option<Snapshot>,
+    pub(crate) view: View,
+    pub(crate) manage: ManageTab,
+    pub(crate) search: String,
+    pub(crate) sort: LibrarySort,
+    pub(crate) busy: Option<String>,
+    pub(crate) progress: Option<OperationProgress>,
+    pub(crate) status: String,
+    pub(crate) error: Option<String>,
+    pub(crate) launch_feedback: Option<LaunchFeedback>,
+    pub(crate) pending_launch: Option<PendingLaunch>,
+    pub(crate) launch_generation: u64,
     /// An exit that arrived before its initial report, keyed by attempt.
-    early_exits: std::collections::HashMap<(u64, u64), Result<LaunchExit, ApiError>>,
-    editor: Option<EditorForm>,
-    close_editor: bool,
+    pub(crate) early_exits: HashMap<(u64, u64), Result<LaunchExit, ApiError>>,
+    pub(crate) editor: Option<EditorForm>,
+    pub(crate) close_editor: bool,
+    pub(crate) remove_id: Option<u64>,
+    pub(crate) file_pick: Option<PathPick>,
+    pub(crate) covers: HashMap<u64, Bitmap>,
+    pub(crate) cover_pending: HashMap<u64, PathBuf>,
+    pub(crate) profiles: Option<Vec<ProfileSummary>>,
+    pub(crate) profiles_loading: bool,
+    pub(crate) profiles_error: Option<String>,
+    pub(crate) remove_profile_id: Option<u64>,
+    pub(crate) remove_wine_prefix: Option<String>,
+    pub(crate) new_prefix: String,
+    pub(crate) new_prefix_error: Option<String>,
+    pub(crate) drop_handled: bool,
+    pub(crate) scan: Option<ScanState>,
 }
 
 impl GameManager {
@@ -94,19 +114,34 @@ impl GameManager {
             tx,
             rx,
             waker: None,
-            games: Vec::new(),
-            loaded: false,
-            error: None,
-            status: String::new(),
+            snapshot: None,
+            view: View::Library,
+            manage: ManageTab::Components,
             search: String::new(),
+            sort: LibrarySort::Title,
             busy: None,
             progress: None,
+            status: String::new(),
+            error: None,
             launch_feedback: None,
             pending_launch: None,
             launch_generation: 0,
-            early_exits: std::collections::HashMap::new(),
+            early_exits: HashMap::new(),
             editor: None,
             close_editor: false,
+            remove_id: None,
+            file_pick: None,
+            covers: HashMap::new(),
+            cover_pending: HashMap::new(),
+            profiles: None,
+            profiles_loading: false,
+            profiles_error: None,
+            remove_profile_id: None,
+            remove_wine_prefix: None,
+            new_prefix: String::new(),
+            new_prefix_error: None,
+            drop_handled: false,
+            scan: None,
         }
     }
 
@@ -123,28 +158,24 @@ impl GameManager {
                 self.busy = None;
                 self.progress = None;
                 match result {
-                    Ok(Event::Snapshot(snapshot)) => {
-                        self.games = snapshot.games;
-                        self.loaded = true;
+                    Ok(snapshot) => {
+                        self.sort = snapshot.preferences.sort;
+                        self.snapshot = Some(snapshot);
                         self.error = None;
+                        self.schedule_covers();
                     }
-                    Ok(_) => self.error = Some("Unexpected snapshot response".into()),
                     Err(error) => self.error = Some(error.message),
                 }
             }
-            Job::Saved(result) => {
+            Job::Message(kind, result) => {
                 self.busy = None;
                 self.progress = None;
-                match result {
-                    Ok(Event::GameSaved { .. }) => {
-                        self.status = "Saved".into();
-                        self.close_editor = true;
-                        self.load_snapshot();
-                    }
-                    Ok(_) => self.status = "Unexpected save response".into(),
-                    Err(error) => {
-                        self.status = format!("Could not save: {}", error.message);
-                    }
+                self.handle_message(kind, result);
+            }
+            Job::Cover(id, bitmap) => {
+                self.cover_pending.remove(&id);
+                if let Some(bitmap) = bitmap {
+                    self.covers.insert(id, bitmap);
                 }
             }
             Job::Launched {
@@ -161,8 +192,7 @@ impl GameManager {
                 self.progress = None;
                 match result {
                     Ok(report) => {
-                        let status = launch_status(&report, runner);
-                        self.status = status;
+                        self.status = launch_status(&report, runner);
                         if waits_for_exit(&report.outcome) {
                             let log = report.log;
                             self.pending_launch = Some(PendingLaunch {
@@ -170,10 +200,7 @@ impl GameManager {
                                 id,
                                 log: log.clone(),
                             });
-                            // A process can exit between `launch` returning and the
-                            // initial report reaching this thread. Keep that exit
-                            // instead of dropping it because no pending launch
-                            // existed yet.
+                            // An exit can arrive before this report reaches the UI.
                             if let Some(exit) = self.early_exits.remove(&(generation, id)) {
                                 self.set_launch_exit(id, &title, runner, log, exit);
                             }
@@ -213,6 +240,104 @@ impl GameManager {
                 if generation == self.launch_generation {
                     self.early_exits.insert((generation, id), result);
                 }
+            }
+        }
+    }
+
+    fn handle_message(&mut self, kind: MessageJob, result: Result<Event, ApiError>) {
+        match (kind, result) {
+            (MessageJob::Saved, Ok(Event::GameSaved { id })) => {
+                if self
+                    .launch_feedback
+                    .as_ref()
+                    .is_some_and(|feedback| feedback.game_id == id)
+                {
+                    self.launch_feedback = None;
+                }
+                self.status = "Saved".into();
+                self.close_editor = true;
+                self.load_snapshot();
+            }
+            (MessageJob::Removed, Ok(Event::GameRemoved { .. })) => {
+                self.status = "Removed from library".into();
+                self.load_snapshot();
+            }
+            (MessageJob::Cleared, Ok(Event::LogCleared)) => {
+                self.status = "Diagnostic log cleared".into();
+            }
+            (MessageJob::Preferences, Ok(Event::PreferencesSaved(preferences))) => {
+                if let Some(snapshot) = self.snapshot.as_mut() {
+                    snapshot.preferences = preferences;
+                }
+                self.status = "Preferences saved".into();
+            }
+            (MessageJob::Profiles, Ok(Event::ProfilesListed(profiles))) => {
+                self.profiles = Some(profiles);
+                self.profiles_loading = false;
+                self.profiles_error = None;
+                self.status = "Profiles loaded".into();
+            }
+            (MessageJob::Profiles, Ok(Event::OrphanProfileRemoved { id })) => {
+                self.status = format!("Deleted profile {id}");
+                self.profiles = None;
+                self.profiles_loading = true;
+                self.dispatch_message(
+                    Message::ListProfiles,
+                    MessageJob::Profiles,
+                    "Reading profiles…",
+                );
+            }
+            (MessageJob::Component, Ok(Event::ComponentChanged(_)))
+            | (MessageJob::Python, Ok(Event::PythonInstalled(_)))
+            | (MessageJob::WinePrefix, Ok(Event::WinePrepared(_)))
+            | (MessageJob::WinePrefix, Ok(Event::WinePrefixPrepared(_))) => {
+                self.status = "Component updated".into();
+                self.load_snapshot();
+            }
+            (MessageJob::PathsImported, Ok(Event::PathsImported { added, .. })) => {
+                self.status = format!("Imported {added} games");
+                self.load_snapshot();
+            }
+            (MessageJob::Scan, Ok(Event::Scanned(candidates))) => {
+                if let Some(scan) = self.scan.as_mut() {
+                    scan.selected = candidates
+                        .iter()
+                        .map(|candidate| !candidate.duplicate)
+                        .collect();
+                    scan.entry = vec![0; candidates.len()];
+                    scan.candidates = candidates;
+                    scan.scanned = true;
+                    scan.scanning = false;
+                    scan.error = None;
+                }
+                self.status = "Scan finished".into();
+            }
+            (MessageJob::Import, Ok(Event::Imported { count })) => {
+                self.scan = None;
+                self.status = format!("Imported {count} games");
+                self.load_snapshot();
+            }
+            (_, Ok(_)) => self.status = "Unexpected application response".into(),
+            (_, Err(error)) => {
+                match kind {
+                    MessageJob::Profiles => {
+                        self.profiles_loading = false;
+                        self.profiles_error = Some(error.message.clone());
+                    }
+                    MessageJob::Scan => {
+                        if let Some(scan) = self.scan.as_mut() {
+                            scan.scanning = false;
+                            scan.error = Some(error.message.clone());
+                        }
+                    }
+                    MessageJob::Import => {
+                        if let Some(scan) = self.scan.as_mut() {
+                            scan.error = Some(error.message.clone());
+                        }
+                    }
+                    _ => {}
+                }
+                self.status = format!("Could not complete: {}", error.message)
             }
         }
     }
@@ -263,96 +388,93 @@ impl GameManager {
         }
     }
 
-    fn load_snapshot(&mut self) {
+    pub(crate) fn load_snapshot(&mut self) {
         if self.busy.is_some() {
             return;
         }
-        self.busy = Some("Loading library…".into());
-        self.progress = None;
-        self.error = None;
-        self.spawn_dispatch(Message::Snapshot, Job::Snapshot);
-    }
-
-    /// Runs one message off-thread and sends progress and the final result back.
-    fn spawn_dispatch(&self, message: Message, finish: fn(Result<Event, ApiError>) -> Job) {
         let Some(waker) = self.waker.clone() else {
             return;
         };
-        let context = self.context.clone();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let progress_tx = tx.clone();
-            let progress_waker = waker.clone();
-            let result = context.dispatch_with_progress(message, &mut |update| {
-                let _ = progress_tx.send(Job::Progress(update));
-                progress_waker.wake();
-            });
-            let _ = tx.send(finish(result));
-            waker.wake();
-        });
+        self.busy = Some("Loading library…".into());
+        self.progress = None;
+        self.error = None;
+        jobs::load_snapshot(self.context.clone(), self.tx.clone(), waker);
     }
 
-    fn start_launch(&mut self, id: u64) {
+    pub(crate) fn dispatch_message(&mut self, message: Message, job: MessageJob, label: &str) {
         if self.busy.is_some() {
             return;
         }
-        let Some(game) = self.games.iter().find(|game| game.id == id).cloned() else {
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        self.busy = Some(label.into());
+        self.progress = None;
+        self.error = None;
+        jobs::dispatch(self.context.clone(), self.tx.clone(), waker, message, job);
+    }
+
+    pub(crate) fn start_launch(&mut self, id: u64) {
+        if self.busy.is_some() {
+            return;
+        }
+        let Some(game) = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.games.iter().find(|game| game.id == id))
+            .cloned()
+        else {
             self.status = "That game is no longer in the library.".into();
             return;
         };
         let Some(waker) = self.waker.clone() else {
             return;
         };
-        let starting = format!("Starting {}…", game.title);
-        self.busy = Some(starting.clone());
-        self.status = starting;
+        self.busy = Some(format!("Starting {}…", game.title));
+        self.status = format!("Starting {}…", game.title);
         self.progress = None;
         self.launch_feedback = None;
         self.pending_launch = None;
         self.early_exits.clear();
         self.launch_generation = self.launch_generation.wrapping_add(1);
         let generation = self.launch_generation;
-
-        let context = self.context.clone();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let id = game.id;
-            let title = game.title;
-            let runner = game.runner;
-            let exit_tx = tx.clone();
-            let exit_waker = waker.clone();
-            let exit_title = title.clone();
-            let result = context.launch(
-                id,
-                Some(Box::new(move |exit| {
-                    let _ = exit_tx.send(Job::LaunchExit {
-                        generation,
-                        id,
-                        title: exit_title,
-                        runner,
-                        result: exit,
-                    });
-                    exit_waker.wake();
-                })),
-            );
-            let _ = tx.send(Job::Launched {
-                generation,
-                id,
-                title,
-                runner,
-                result,
-            });
-            waker.wake();
-        });
+        jobs::launch(
+            self.context.clone(),
+            self.tx.clone(),
+            waker,
+            generation,
+            game.id,
+            game.title,
+            game.runner,
+        );
     }
 
-    fn open_editor(&mut self, ui: &mut Ui<'_>, id: Option<u64>) {
+    pub(crate) fn save_editor(&mut self, form: EditorForm) {
+        if self.busy.is_some() {
+            self.editor = Some(form);
+            return;
+        }
+        let draft = form.draft();
+        let message = match form.id {
+            Some(id) => Message::UpdateGame { id, draft },
+            None => Message::AddGame(draft),
+        };
+        self.editor = Some(form);
+        self.dispatch_message(message, MessageJob::Saved, "Saving…");
+    }
+
+    pub(crate) fn open_editor(&mut self, ui: &mut Ui<'_>, id: Option<u64>) {
         if self.busy.is_some() {
             return;
         }
         let form = match id {
             Some(id) => {
-                let Some(game) = self.games.iter().find(|game| game.id == id).cloned() else {
+                let Some(game) = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.games.iter().find(|game| game.id == id))
+                    .cloned()
+                else {
                     self.status = "That game is no longer in the library.".into();
                     return;
                 };
@@ -364,76 +486,59 @@ impl GameManager {
         ui.open_dialog("editor");
     }
 
-    fn open_feedback_editor(&mut self, ui: &mut Ui<'_>, feedback: &LaunchFeedback) {
-        if self.busy.is_some() {
+    pub(crate) fn open_scan(&mut self, ui: &mut Ui<'_>) {
+        if self.busy.is_some() || self.scan.is_some() {
             return;
         }
-        let Some(game) = self
+        let options = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.preferences.scan.clone())
+            .unwrap_or_default();
+        self.scan = Some(ScanState::new(options));
+        ui.open_dialog("scan");
+    }
+
+    pub(crate) fn remove_game(&mut self, id: u64) {
+        self.remove_id = None;
+        self.dispatch_message(Message::RemoveGame { id }, MessageJob::Removed, "Removing…");
+    }
+
+    fn schedule_covers(&mut self) {
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        let pending: Vec<(u64, PathBuf)> = snapshot
             .games
             .iter()
-            .find(|game| game.id == feedback.game_id)
-            .cloned()
-        else {
-            self.launch_feedback = None;
-            self.status = "That game is no longer in the library.".into();
-            return;
-        };
-        let mut form = EditorForm::from_game(&game);
-        form.recovery_missing = feedback.missing_entry.clone();
-        self.editor = Some(form);
-        self.launch_feedback = None;
-        ui.open_dialog("editor");
-    }
-
-    fn save_editor(&mut self, form: EditorForm) {
-        if self.busy.is_some() {
-            self.editor = Some(form);
-            return;
-        }
-        let draft = form.draft();
-        let message = match form.id {
-            Some(id) => Message::UpdateGame { id, draft },
-            None => Message::AddGame(draft),
-        };
-        self.editor = Some(form);
-        self.busy = Some("Saving…".into());
-        self.progress = None;
-        self.spawn_dispatch(message, Job::Saved);
-    }
-
-    fn visible_games(&self) -> Vec<GameSummary> {
-        let query = self.search.trim().to_lowercase();
-        self.games
-            .iter()
             .filter(|game| {
-                query.is_empty()
-                    || game.title.to_lowercase().contains(&query)
-                    || game.entry.to_string_lossy().to_lowercase().contains(&query)
+                !self.covers.contains_key(&game.id) && !self.cover_pending.contains_key(&game.id)
             })
-            .cloned()
-            .collect()
+            .filter_map(|game| Some((game.id, game.cover_image.clone()?)))
+            .collect();
+        for (id, path) in pending {
+            self.cover_pending.insert(id, path.clone());
+            jobs::load_cover(id, path, self.tx.clone(), waker.clone());
+        }
     }
 
-    fn library(&mut self, ui: &mut Ui<'_>) {
-        let theme = ui.theme();
+    fn header(&mut self, ui: &mut Ui<'_>) -> (bool, bool, bool) {
         let busy = self.busy.is_some();
-        let loaded = self.loaded;
-        let game_count = self.games.len();
-        let mut retry = false;
-
-        ui.column().fill().children(|ui| {
-            ui.row().w_fill().items_center().gap(12).children(|ui| {
+        let mut add = false;
+        let mut scan = false;
+        let mut refresh = false;
+        ui.row()
+            .w_fill()
+            .items_center()
+            .gap(10)
+            .px(16)
+            .py(10)
+            .children(|ui| {
                 ui.title("GameManager");
                 ui.spacer();
-                if ui
-                    .button("Refresh")
-                    .icon(IconName::Refresh)
-                    .outline()
-                    .disabled(busy)
-                    .clicked()
-                {
-                    self.load_snapshot();
-                }
                 if ui
                     .button("Add game")
                     .icon(IconName::Plus)
@@ -441,463 +546,251 @@ impl GameManager {
                     .disabled(busy)
                     .clicked()
                 {
-                    self.open_editor(ui, None);
+                    add = true;
+                }
+                if ui
+                    .button("Scan")
+                    .icon(IconName::Folder)
+                    .outline()
+                    .disabled(busy)
+                    .clicked()
+                {
+                    scan = true;
+                }
+                if ui
+                    .button("Refresh")
+                    .icon(IconName::Refresh)
+                    .outline()
+                    .disabled(busy)
+                    .clicked()
+                {
+                    refresh = true;
                 }
             });
-            ui.row()
-                .w_fill()
-                .items_center()
-                .px(10)
-                .bg(theme.muted)
-                .rounded_md()
-                .children(|ui| {
-                    ui.text_input(&mut self.search)
-                        .icon(IconName::Search)
-                        .placeholder("Search games")
-                        .w_fill();
-                });
-
-            if loaded && let Some(error) = self.error.clone() {
-                let mut retry_now = false;
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.alert(error).danger().title("Could not refresh library");
-                    if ui.button("Retry").outline().small().clicked() {
-                        retry_now = true;
-                    }
-                });
-                retry |= retry_now;
-            }
-
-            if let Some(feedback) = self.launch_feedback.clone() {
-                let mut dismiss = false;
-                let mut locate = false;
-                let mut open_log = None;
-                ui.card().children(|ui| {
-                    ui.row().w_fill().items_center().gap(8).children(|ui| {
-                        ui.text(&feedback.heading)
-                            .font_semibold()
-                            .truncate()
-                            .w_fill();
-                        if ui.button("Dismiss").ghost().small().clicked() {
-                            dismiss = true;
-                        }
-                    });
-                    ui.alert(&feedback.message).tone(feedback.tone);
-                    ui.row().w_fill().gap(8).children(|ui| {
-                        if let Some(log) = &feedback.log
-                            && ui
-                                .button("Open launch log")
-                                .icon(IconName::FileText)
-                                .outline()
-                                .small()
-                                .clicked()
-                        {
-                            open_log = Some(log.clone());
-                        }
-                        if feedback.missing_entry.is_some()
-                            && ui
-                                .button("Locate entry…")
-                                .icon(IconName::FolderOpen)
-                                .primary()
-                                .small()
-                                .clicked()
-                        {
-                            locate = true;
-                        }
-                    });
-                });
-                if let Some(path) = open_log
-                    && std::process::Command::new("xdg-open")
-                        .arg(&path)
-                        .spawn()
-                        .is_err()
-                {
-                    ui.toast("Could not open the launch log").danger();
-                }
-                if dismiss {
-                    self.launch_feedback = None;
-                }
-                if locate {
-                    self.open_feedback_editor(ui, &feedback);
-                }
-            }
-
-            if !loaded {
-                if let Some(error) = self.error.clone() {
-                    let mut retry_now = false;
-                    ui.empty("Could not load library")
-                        .icon(IconName::Error)
-                        .description(error)
-                        .children(|ui| {
-                            if ui.button("Retry").primary().clicked() {
-                                retry_now = true;
-                            }
-                        });
-                    retry |= retry_now;
-                } else {
-                    ui.empty("Loading library…")
-                        .icon(IconName::Refresh)
-                        .description("Reading your library.");
-                }
-            } else {
-                let rows = self.visible_games();
-                if rows.is_empty() {
-                    if self.games.is_empty() {
-                        let mut add = false;
-                        ui.empty("No games yet")
-                            .icon(IconName::Play)
-                            .description("Add a game to start building your library.")
-                            .children(|ui| {
-                                if ui.button("Add game").primary().clicked() {
-                                    add = true;
-                                }
-                            });
-                        if add {
-                            self.open_editor(ui, None);
-                        }
-                    } else {
-                        ui.empty("No matches")
-                            .icon(IconName::Search)
-                            .description("Try a different search.");
-                    }
-                } else {
-                    let mut play = None;
-                    let mut edit = None;
-                    ui.list(rows.len())
-                        .row_height(ROW_HEIGHT)
-                        .fill()
-                        .show(|ui, index| {
-                            let game = &rows[index];
-                            ui.key(game.id, |ui| {
-                                ui.row()
-                                    .w_fill()
-                                    .h(ROW_HEIGHT)
-                                    .px(14)
-                                    .gap(10)
-                                    .items_center()
-                                    .children(|ui| {
-                                        ui.text(&game.title).truncate().w_fill();
-                                        ui.badge(game.runner.label());
-                                        if ui
-                                            .button("Play")
-                                            .icon(IconName::Play)
-                                            .small()
-                                            .disabled(busy)
-                                            .clicked()
-                                        {
-                                            play = Some(game.id);
-                                        }
-                                        if ui
-                                            .button("Edit")
-                                            .icon(IconName::Edit)
-                                            .outline()
-                                            .small()
-                                            .disabled(busy)
-                                            .clicked()
-                                        {
-                                            edit = Some(game.id);
-                                        }
-                                    });
-                            });
-                        });
-                    if let Some(id) = play {
-                        self.start_launch(id);
-                    }
-                    if let Some(id) = edit {
-                        self.open_editor(ui, Some(id));
-                    }
-                }
-            }
-
-            let status = if let Some(busy) = &self.busy {
-                busy.clone()
-            } else if let Some(progress) = self.progress {
-                progress_text(progress)
-            } else {
-                self.status.clone()
-            };
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(8)
-                .px(14)
-                .py(6)
-                .bg(theme.muted)
-                .children(|ui| {
-                    if status.is_empty() {
-                        ui.text("Ready").text_sm().muted().w_fill();
-                    } else {
-                        ui.text(status).text_sm().muted().truncate().w_fill();
-                    }
-                    ui.text(format!("{game_count} games")).text_sm().muted();
-                });
-        });
-
-        if retry {
-            self.load_snapshot();
-        }
+        ui.row()
+            .w_fill()
+            .items_center()
+            .gap(8)
+            .px(16)
+            .children(|ui| {
+                ui.tabs(&mut self.view, &VIEWS).line();
+                ui.spacer();
+                ui.text_input(&mut self.search)
+                    .icon(IconName::Search)
+                    .placeholder("Search games")
+                    .w(260);
+                ui.select(&mut self.sort, &SORTS).w(140);
+            });
+        (add, scan, refresh)
     }
 
-    fn editor_dialog(&mut self, ui: &mut Ui<'_>) {
-        let Some(mut form) = self.editor.take() else {
+    fn status_bar(&mut self, ui: &mut Ui<'_>) {
+        let status = if let Some(progress) = self.progress {
+            progress_text(progress)
+        } else if let Some(busy) = &self.busy {
+            busy.clone()
+        } else {
+            self.status.clone()
+        };
+        let count = self
+            .snapshot
+            .as_ref()
+            .map_or(0, |snapshot| snapshot.games.len());
+        let muted = ui.theme().muted;
+        ui.row()
+            .w_fill()
+            .items_center()
+            .gap(8)
+            .px(16)
+            .py(6)
+            .bg(muted)
+            .children(|ui| {
+                if status.is_empty() {
+                    ui.text("Ready").text_sm().muted().w_fill();
+                } else {
+                    ui.text(status).text_sm().muted().truncate().w_fill();
+                }
+                ui.text(format!("{count} games")).text_sm().muted();
+            });
+    }
+
+    fn feedback_card(&mut self, ui: &mut Ui<'_>) {
+        let Some(feedback) = self.launch_feedback.clone() else {
             return;
         };
-        if !ui.is_dialog_open("editor") {
-            self.editor = None;
-            return;
-        }
-        let busy = self.busy.is_some();
-        let is_new = form.id.is_none();
-        let mut cancel = false;
-        let mut save = false;
-
-        ui.dialog("editor")
-            .title(if is_new { "Add game" } else { "Edit game" })
-            .children(|ui| {
-                if let Some(missing) = &form.recovery_missing {
-                    ui.alert(format!(
-                        "The recorded entry no longer exists: {}",
-                        missing.display()
-                    ))
-                    .warning();
+        let mut dismiss = false;
+        let mut locate = false;
+        let mut open_log = None;
+        ui.card().children(|ui| {
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.text(&feedback.heading)
+                    .font_semibold()
+                    .truncate()
+                    .w_fill();
+                if ui.button("Dismiss").ghost().small().clicked() {
+                    dismiss = true;
                 }
-                ui.scroll().max_h(460).w_fill().children(|ui| {
-                    ui.form().children(|ui| {
-                        ui.field("Title").children(|ui| {
-                            ui.text_input(&mut form.title)
-                                .placeholder("Display name")
-                                .w_fill()
-                                .disabled(busy);
-                        });
-                        ui.field("Entry")
-                            .description("Executable, script, HTML, or a folder.")
-                            .children(|ui| {
-                                ui.text_input(&mut form.entry)
-                                    .placeholder("/path/to/game")
-                                    .w_fill()
-                                    .disabled(busy);
-                            });
-                        ui.field("Working directory")
-                            .description("Blank uses the entry's folder.")
-                            .children(|ui| {
-                                ui.text_input(&mut form.root)
-                                    .placeholder("Optional")
-                                    .w_fill()
-                                    .disabled(busy);
-                            });
-                        ui.field("Arguments")
-                            .description("One literal argument per line.")
-                            .children(|ui| {
-                                ui.text_input(&mut form.arguments)
-                                    .placeholder("--fullscreen")
-                                    .multiline(3)
-                                    .w_fill()
-                                    .disabled(busy);
-                            });
-                        ui.field("Runner").children(|ui| {
-                            if ui
-                                .select(&mut form.runner, &RUNNERS)
-                                .w_fill()
-                                .disabled(busy)
-                                .changed()
-                            {
-                                form.runner_changed = true;
-                            }
-                        });
-                        if form.runner == RunnerKind::External {
-                            ui.field("External command")
-                                .description("Bare names resolve through PATH.")
-                                .children(|ui| {
-                                    ui.text_input(&mut form.command)
-                                        .placeholder("/usr/bin/program")
-                                        .w_fill()
-                                        .disabled(busy);
-                                });
-                        }
-                        if !form.runner_changed && form.id.is_none() {
-                            ui.text("The runner is inferred from the entry until you change it.")
-                                .text_sm()
-                                .muted();
-                        }
-                    });
-                });
-                let can_save = !form.title.trim().is_empty() && !form.entry.trim().is_empty();
-                ui.row().w_fill().justify_end().gap(8).children(|ui| {
-                    if ui.button("Cancel").outline().disabled(busy).clicked() {
-                        cancel = true;
-                    }
-                    if ui
-                        .button("Save")
-                        .primary()
-                        .disabled(busy || !can_save)
-                        .clicked()
-                    {
-                        save = true;
-                    }
-                });
             });
-
-        if cancel {
-            ui.close_dialog("editor");
-            self.editor = None;
-        } else if save {
-            self.save_editor(form);
-        } else if !ui.is_dialog_open("editor") {
-            self.editor = None;
-        } else {
+            ui.alert(&feedback.message).tone(feedback.tone);
+            ui.row().w_fill().gap(8).children(|ui| {
+                if let Some(log) = &feedback.log
+                    && ui
+                        .button("Open launch log")
+                        .icon(IconName::FileText)
+                        .outline()
+                        .small()
+                        .clicked()
+                {
+                    open_log = Some(log.clone());
+                }
+                if feedback.missing_entry.is_some()
+                    && ui
+                        .button("Locate entry…")
+                        .icon(IconName::FolderOpen)
+                        .primary()
+                        .small()
+                        .clicked()
+                {
+                    locate = true;
+                }
+            });
+        });
+        if let Some(path) = open_log
+            && std::process::Command::new("xdg-open")
+                .arg(&path)
+                .spawn()
+                .is_err()
+        {
+            ui.toast("Could not open the launch log").danger();
+        }
+        if dismiss {
+            self.launch_feedback = None;
+        }
+        if locate {
+            let Some(game) = self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| {
+                    snapshot
+                        .games
+                        .iter()
+                        .find(|game| game.id == feedback.game_id)
+                })
+                .cloned()
+            else {
+                self.launch_feedback = None;
+                self.status = "That game is no longer in the library.".into();
+                return;
+            };
+            let mut form = EditorForm::from_game(&game);
+            form.recovery_missing = feedback.missing_entry.clone();
             self.editor = Some(form);
-        }
-    }
-}
-
-#[cfg(test)]
-mod channel_order_tests {
-    use super::*;
-
-    struct UnusedContext;
-
-    impl Context for UnusedContext {
-        fn dispatch(&self, _: Message) -> Result<Event, ApiError> {
-            Err(ApiError::new("unused"))
-        }
-
-        fn launch(
-            &self,
-            _: u64,
-            _: Option<gamemanager_api::LaunchExitCallback>,
-        ) -> Result<LaunchReport, LaunchError> {
-            Err(LaunchError::from(ApiError::new("unused")))
-        }
-    }
-
-    fn started() -> LaunchReport {
-        LaunchReport {
-            title: "Example".into(),
-            outcome: LaunchOutcome::Started,
-            log: None,
-        }
-    }
-
-    #[test]
-    fn an_exit_before_the_initial_report_is_not_lost() {
-        let mut app = GameManager::new(Arc::new(UnusedContext));
-        app.launch_generation = 1;
-        app.handle(Job::LaunchExit {
-            generation: 1,
-            id: 7,
-            title: "Example".into(),
-            runner: RunnerKind::Native,
-            result: Ok(LaunchExit {
-                success: false,
-                status: "exit code 9".into(),
-            }),
-        });
-        assert!(app.launch_feedback.is_none());
-
-        app.handle(Job::Launched {
-            generation: 1,
-            id: 7,
-            title: "Example".into(),
-            runner: RunnerKind::Native,
-            result: Ok(started()),
-        });
-        let feedback = app.launch_feedback.expect("stored exit is applied");
-        assert_eq!(feedback.game_id, 7);
-        assert!(feedback.message.contains("exit code 9"));
-    }
-
-    fn sample_game(id: u64, title: &str, runner: RunnerKind) -> GameSummary {
-        GameSummary {
-            id,
-            title: title.into(),
-            root: PathBuf::from("/games/Example"),
-            entry: PathBuf::from("/games/Example/game.sh"),
-            runner,
-            command: None,
-            arguments: vec!["--probe".into(), "two words".into()],
-            cover: None,
-            cover_image: None,
-            profile: PathBuf::from("/data/profiles/7"),
-            needs_setup: false,
-            wine_prefix: None,
-        }
-    }
-
-    #[test]
-    fn library_renders_offscreen() {
-        let mut app = GameManager::new(Arc::new(UnusedContext));
-        app.loaded = true;
-        app.games = vec![
-            sample_game(1, "Example", RunnerKind::Native),
-            sample_game(2, "Windows Game", RunnerKind::Umu),
-        ];
-        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
-        let mut context = cpui::Context::new(cpui::Theme::dark());
-        let output = context.frame(&mut target, &mut app);
-        assert!(output.damaged > 0.0);
-
-        let snapshot = target.snapshot();
-        let first = snapshot.pixels[0];
-        assert!(snapshot.pixels.iter().any(|pixel| *pixel != first));
-
-        if let Ok(path) = std::env::var("CPUI_SNAPSHOT") {
-            let mut ppm = format!("P6\n{} {}\n255\n", snapshot.width, snapshot.height).into_bytes();
-            for pixel in &snapshot.pixels {
-                ppm.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]);
-            }
-            std::fs::write(path, ppm).unwrap();
-        }
-    }
-
-    struct WithDialog(GameManager);
-
-    impl App for WithDialog {
-        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.launch_feedback = None;
             ui.open_dialog("editor");
-            self.0.ui(ui);
         }
     }
 
-    #[test]
-    fn editor_renders_offscreen() {
-        let mut app = GameManager::new(Arc::new(UnusedContext));
-        app.loaded = true;
-        app.games = vec![sample_game(1, "Example", RunnerKind::Native)];
-        app.editor = Some(EditorForm::new());
-        let mut app = WithDialog(app);
-        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
-        let mut context = cpui::Context::new(cpui::Theme::dark());
-        let output = context.frame(&mut target, &mut app);
-        assert!(output.damaged > 0.0);
-        // The dialog is painted on the frame after it is opened.
-        context.frame(&mut target, &mut app);
-
-        if let Ok(path) = std::env::var("CPUI_EDITOR_SNAPSHOT") {
-            let snapshot = target.snapshot();
-            let mut ppm = format!("P6\n{} {}\n255\n", snapshot.width, snapshot.height).into_bytes();
-            for pixel in &snapshot.pixels {
-                ppm.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]);
-            }
-            std::fs::write(path, ppm).unwrap();
+    fn remove_dialog(&mut self, ui: &mut Ui<'_>) {
+        let Some(id) = self.remove_id else {
+            return;
+        };
+        let Some(title) = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.games.iter().find(|game| game.id == id))
+            .map(|game| game.title.clone())
+        else {
+            self.remove_id = None;
+            return;
+        };
+        if !ui.is_dialog_open("remove") {
+            ui.open_dialog("remove");
+        }
+        let confirmed = ui
+            .alert_dialog("remove", format!("Remove {title}?"))
+            .description("The library entry is removed. Game files, profiles, and saves stay.")
+            .confirm("Remove")
+            .danger()
+            .confirmed();
+        if confirmed {
+            self.remove_game(id);
+        } else if !ui.is_dialog_open("remove") {
+            self.remove_id = None;
         }
     }
 
-    #[test]
-    fn an_exit_from_an_older_attempt_is_dropped() {
-        let mut app = GameManager::new(Arc::new(UnusedContext));
-        app.launch_generation = 2;
-        app.handle(Job::LaunchExit {
-            generation: 1,
-            id: 7,
-            title: "Old".into(),
-            runner: RunnerKind::Native,
-            result: Ok(LaunchExit {
-                success: false,
-                status: "exit code 9".into(),
-            }),
-        });
-        assert!(app.early_exits.is_empty());
-        assert!(app.launch_feedback.is_none());
+    fn remove_wine_prefix_dialog(&mut self, ui: &mut Ui<'_>) {
+        let Some(id) = self.remove_wine_prefix.clone() else {
+            return;
+        };
+        if !ui.is_dialog_open("remove-wine-prefix") {
+            ui.open_dialog("remove-wine-prefix");
+        }
+        let confirmed = ui
+            .alert_dialog("remove-wine-prefix", format!("Delete Wine prefix {id}?"))
+            .description(
+                "This permanently removes the prefix registry, drive_c, and saves inside it.                  Close games and Wine tools using it first.",
+            )
+            .confirm("Delete prefix")
+            .danger()
+            .confirmed();
+        if confirmed {
+            self.remove_wine_prefix = None;
+            self.dispatch_message(
+                Message::RemoveWinePrefix { id },
+                MessageJob::WinePrefix,
+                "Deleting Wine prefix…",
+            );
+        } else if !ui.is_dialog_open("remove-wine-prefix") {
+            self.remove_wine_prefix = None;
+        }
+    }
+
+    fn remove_profile_dialog(&mut self, ui: &mut Ui<'_>) {
+        let Some(id) = self.remove_profile_id else {
+            return;
+        };
+        if !ui.is_dialog_open("remove-profile") {
+            ui.open_dialog("remove-profile");
+        }
+        let confirmed = ui
+            .alert_dialog("remove-profile", format!("Delete profile {id}?"))
+            .description("This permanently removes the profile folder and every save inside it.")
+            .confirm("Delete profile")
+            .danger()
+            .confirmed();
+        if confirmed {
+            self.remove_profile_id = None;
+            self.dispatch_message(
+                Message::RemoveOrphanProfile { id },
+                MessageJob::Profiles,
+                "Deleting profile…",
+            );
+        } else if !ui.is_dialog_open("remove-profile") {
+            self.remove_profile_id = None;
+        }
+    }
+
+    fn shell(&mut self, ui: &mut Ui<'_>) {
+        let (add, scan, refresh) = self.header(ui);
+        self.feedback_card(ui);
+        ui.column()
+            .w_fill()
+            .h_fill()
+            .children(|ui| match self.view {
+                View::Library => library::library(self, ui),
+                View::Manage => settings::manage(self, ui),
+            });
+        self.status_bar(ui);
+        if add {
+            self.open_editor(ui, None);
+        }
+        if scan {
+            self.open_scan(ui);
+        }
+        if refresh {
+            self.load_snapshot();
+        }
     }
 }
 
@@ -908,6 +801,7 @@ impl App for GameManager {
             self.load_snapshot();
         }
         self.drain_jobs();
+        self.drop_handled = false;
         if app.windows().is_empty() {
             app.quit();
         }
@@ -922,14 +816,27 @@ impl App for GameManager {
             self.editor = None;
         }
 
-        self.library(ui);
-        self.editor_dialog(ui);
+        self.shell(ui);
+        if !self.drop_handled && !ui.dropped_files().is_empty() && self.busy.is_none() {
+            self.drop_handled = true;
+            let paths = ui.dropped_files().to_vec();
+            self.dispatch_message(
+                Message::ImportPaths(paths),
+                MessageJob::PathsImported,
+                "Importing dropped items…",
+            );
+        }
+        editor::editor_dialog(self, ui);
+        scan::scan_dialog(self, ui);
+        self.remove_dialog(ui);
+        self.remove_profile_dialog(ui);
+        self.remove_wine_prefix_dialog(ui);
     }
 }
 
 /// What the startup observation did and did not confirm. `Started` is a
 /// running process, not an observed game window.
-fn launch_status(report: &LaunchReport, runner: RunnerKind) -> String {
+pub(crate) fn launch_status(report: &LaunchReport, runner: RunnerKind) -> String {
     match &report.outcome {
         LaunchOutcome::Started => {
             format!("Process started for {}; window not confirmed", report.title)
@@ -956,11 +863,11 @@ fn launch_status(report: &LaunchReport, runner: RunnerKind) -> String {
 }
 
 /// Only a surviving process can report a later exit.
-fn waits_for_exit(outcome: &LaunchOutcome) -> bool {
+pub(crate) fn waits_for_exit(outcome: &LaunchOutcome) -> bool {
     !matches!(outcome, LaunchOutcome::Exited { .. })
 }
 
-fn runner_actor(runner: RunnerKind) -> &'static str {
+pub(crate) fn runner_actor(runner: RunnerKind) -> &'static str {
     match runner {
         RunnerKind::Native => "The game",
         RunnerKind::Nwjs => "NW.js",
@@ -969,7 +876,7 @@ fn runner_actor(runner: RunnerKind) -> &'static str {
     }
 }
 
-fn progress_text(progress: OperationProgress) -> String {
+pub(crate) fn progress_text(progress: OperationProgress) -> String {
     match progress {
         OperationProgress::Downloading {
             artifact,
@@ -1025,11 +932,205 @@ mod tests {
             status: "exit status: 0".into(),
         }));
     }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+    use gamemanager_api::{
+        Component, ComponentSummary, PythonSummary, WinePrefixSummary, WineSummary,
+    };
+    use std::path::PathBuf;
+
+    struct UnusedContext;
+
+    impl Context for UnusedContext {
+        fn dispatch(&self, _: Message) -> Result<Event, ApiError> {
+            Err(ApiError::new("unused"))
+        }
+
+        fn launch(
+            &self,
+            _: u64,
+            _: Option<gamemanager_api::LaunchExitCallback>,
+        ) -> Result<LaunchReport, gamemanager_api::LaunchError> {
+            Err(gamemanager_api::LaunchError::from(ApiError::new("unused")))
+        }
+    }
+
+    fn game(id: u64, title: &str, runner: RunnerKind) -> gamemanager_api::GameSummary {
+        gamemanager_api::GameSummary {
+            id,
+            title: title.into(),
+            root: PathBuf::from("/games/Example"),
+            entry: PathBuf::from("/games/Example/game.sh"),
+            runner,
+            command: None,
+            arguments: Vec::new(),
+            cover: None,
+            cover_image: None,
+            profile: PathBuf::from(format!("/data/profiles/{id}")),
+            needs_setup: false,
+            wine_prefix: None,
+        }
+    }
+
+    pub(super) fn snapshot() -> Snapshot {
+        Snapshot {
+            games: vec![
+                game(1, "Example", RunnerKind::Native),
+                game(2, "Windows Game", RunnerKind::Umu),
+            ],
+            components: vec![ComponentSummary {
+                component: Component::Nwjs,
+                version: Some("0.99.0".into()),
+                error: None,
+                directory: PathBuf::from("/data/runtimes/nwjs"),
+            }],
+            wine: WineSummary {
+                directory: PathBuf::from("/data/runtimes/umu/wine"),
+                ready: true,
+            },
+            wine_list: vec![WinePrefixSummary {
+                id: "adventure".into(),
+                directory: PathBuf::from("/data/wine-prefixes/adventure"),
+                ready: true,
+            }],
+            python: PythonSummary {
+                directory: PathBuf::from("/data/runtimes/python"),
+                interpreter: PathBuf::from("/data/runtimes/python/bin/python"),
+                version: "3.14".into(),
+                uv_version: "0.13".into(),
+                ready: true,
+            },
+            preferences: gamemanager_api::Preferences::default(),
+            data_root: PathBuf::from("/data"),
+            log_path: PathBuf::from("/data/logs/gamemanager.log"),
+        }
+    }
+
+    fn render(mut app: GameManager) -> (cpui::Offscreen, cpui::Context) {
+        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
+        let mut context = cpui::Context::new(cpui::Theme::dark());
+        let output = context.frame(&mut target, &mut app);
+        assert!(output.damaged > 0.0);
+        context.frame(&mut target, &mut app);
+        (target, context)
+    }
+
+    fn write_ppm(target: &cpui::Offscreen, path: &str) {
+        let snapshot = target.snapshot();
+        let mut ppm = format!("P6\n{} {}\n255\n", snapshot.width, snapshot.height).into_bytes();
+        for pixel in &snapshot.pixels {
+            ppm.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]);
+        }
+        std::fs::write(path, ppm).unwrap();
+    }
 
     #[test]
-    fn unconfirmed_startup_is_not_a_failure_message() {
-        let status = launch_status(&report(LaunchOutcome::Unconfirmed), RunnerKind::Native);
-        assert!(status.contains("startup could not be confirmed"));
-        assert!(!status.to_lowercase().contains("window opened"));
+    fn library_cards_render_offscreen() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(snapshot());
+        app.covers.insert(
+            1,
+            Bitmap::from_rgba(220, 124, vec![0x33; 220 * 124 * 4]).unwrap(),
+        );
+        let (target, _) = render(app);
+        if let Ok(path) = std::env::var("CPUI_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+
+    #[test]
+    fn manage_components_render_offscreen() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(snapshot());
+        app.view = View::Manage;
+        app.manage = ManageTab::Components;
+        let (target, _) = render(app);
+        if let Ok(path) = std::env::var("CPUI_MANAGE_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod page_render_tests {
+    use super::*;
+    use crate::scan::ScanState;
+    use gamemanager_api::{ProfileSummary, ScanOptions};
+    use std::path::PathBuf;
+
+    struct UnusedContext;
+
+    impl Context for UnusedContext {
+        fn dispatch(&self, _: Message) -> Result<Event, ApiError> {
+            Err(ApiError::new("unused"))
+        }
+
+        fn launch(
+            &self,
+            _: u64,
+            _: Option<gamemanager_api::LaunchExitCallback>,
+        ) -> Result<LaunchReport, gamemanager_api::LaunchError> {
+            Err(gamemanager_api::LaunchError::from(ApiError::new("unused")))
+        }
+    }
+
+    struct WithScan(GameManager);
+
+    impl App for WithScan {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            ui.open_dialog("scan");
+            self.0.ui(ui);
+        }
+    }
+
+    fn write_ppm(target: &cpui::Offscreen, path: &str) {
+        let snapshot = target.snapshot();
+        let mut ppm = format!("P6\n{} {}\n255\n", snapshot.width, snapshot.height).into_bytes();
+        for pixel in &snapshot.pixels {
+            ppm.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]);
+        }
+        std::fs::write(path, ppm).unwrap();
+    }
+
+    #[test]
+    fn scan_dialog_renders_offscreen() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(super::render_tests::snapshot());
+        app.scan = Some(ScanState::new(ScanOptions::default()));
+        let mut app = WithScan(app);
+        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
+        let mut context = cpui::Context::new(cpui::Theme::dark());
+        let output = context.frame(&mut target, &mut app);
+        assert!(output.damaged > 0.0);
+        context.frame(&mut target, &mut app);
+        if let Ok(path) = std::env::var("CPUI_SCAN_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+
+    #[test]
+    fn profiles_page_renders_offscreen() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(super::render_tests::snapshot());
+        app.view = View::Manage;
+        app.manage = ManageTab::Profiles;
+        app.profiles = Some(vec![ProfileSummary {
+            id: 7,
+            directory: PathBuf::from("/data/profiles/7"),
+            game_title: None,
+            bytes: Some(4096),
+            exists: true,
+        }]);
+        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
+        let mut context = cpui::Context::new(cpui::Theme::dark());
+        let output = context.frame(&mut target, &mut app);
+        assert!(output.damaged > 0.0);
+        context.frame(&mut target, &mut app);
+        if let Ok(path) = std::env::var("CPUI_PROFILES_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
     }
 }

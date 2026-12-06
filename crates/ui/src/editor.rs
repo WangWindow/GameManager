@@ -1,8 +1,21 @@
-//! The pass-1 game draft used by the CPUI editor dialog.
+//! Add/Edit dialog and its draft state.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use cpui::{FileDialog, Ui};
 
 use gamemanager_api::{GameDraft, GameSummary, RunnerKind};
+
+use crate::app::GameManager;
+
+/// Which path a file dialog fills.
+#[derive(Clone, Copy)]
+pub(crate) enum PathPick {
+    Entry,
+    Root,
+    Cover,
+    Command,
+}
 
 /// One editable game record. Fields stay as text until the application validates.
 pub(crate) struct EditorForm {
@@ -15,9 +28,11 @@ pub(crate) struct EditorForm {
     pub(crate) runner: RunnerKind,
     /// True once the user picks a runner, or for an existing game.
     pub(crate) runner_changed: bool,
-    /// Kept unchanged: pass 1 has no cover editor.
+    /// The existing cover, kept when the text field is blank.
     pub(crate) cover: Option<PathBuf>,
-    /// Kept unchanged: pass 1 has no Wine prefix picker.
+    /// The editable cover path text.
+    pub(crate) cover_text: String,
+    /// Kept unchanged: the current pass has no Wine prefix picker.
     pub(crate) wine_prefix: Option<String>,
     /// A moved or missing entry that should be resolved in this editor.
     pub(crate) recovery_missing: Option<PathBuf>,
@@ -36,12 +51,13 @@ impl EditorForm {
             runner: RunnerKind::Native,
             runner_changed: false,
             cover: None,
+            cover_text: String::new(),
             wine_prefix: None,
             recovery_missing: None,
         }
     }
 
-    /// A draft that preserves every pass-1 field of an existing game.
+    /// A draft that preserves every current field of an existing game.
     pub(crate) fn from_game(game: &GameSummary) -> Self {
         Self {
             id: Some(game.id),
@@ -57,6 +73,11 @@ impl EditorForm {
             runner: game.runner,
             runner_changed: true,
             cover: game.cover.clone(),
+            cover_text: game
+                .cover
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             wine_prefix: game.wine_prefix.clone(),
             recovery_missing: None,
         }
@@ -72,7 +93,7 @@ impl EditorForm {
             explicit_runner: self.id.is_some() || self.runner_changed,
             command: path_field(&self.command),
             arguments: argument_lines(&self.arguments),
-            cover: self.cover.clone(),
+            cover: path_field(&self.cover_text).or(self.cover.clone()),
             wine_prefix: (self.runner == RunnerKind::Umu)
                 .then(|| self.wine_prefix.clone())
                 .flatten(),
@@ -94,6 +115,193 @@ pub(crate) fn path_field(value: &str) -> Option<PathBuf> {
     let value = value.trim();
     (!value.is_empty()).then(|| PathBuf::from(value))
 }
+
+/// Draws the dialog and applies file-picker results.
+pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
+    let Some(mut form) = app.editor.take() else {
+        return;
+    };
+    if !ui.is_dialog_open("editor") {
+        app.editor = None;
+        return;
+    }
+
+    if let Some(pick) = app.file_pick
+        && let Some(paths) = ui.file_dialog_result("pick")
+    {
+        app.file_pick = None;
+        if let Some(path) = paths.first() {
+            apply_pick(&mut form, pick, path);
+        }
+    }
+
+    let busy = app.busy.is_some();
+    let is_new = form.id.is_none();
+    let mut cancel = false;
+    let mut save = false;
+    let mut pick = None;
+
+    ui.dialog("editor")
+        .title(if is_new { "Add game" } else { "Edit game" })
+        .children(|ui| {
+            if let Some(missing) = &form.recovery_missing {
+                ui.alert(format!(
+                    "The recorded entry no longer exists: {}",
+                    missing.display()
+                ))
+                .warning();
+            }
+            ui.scroll().max_h(460).w_fill().children(|ui| {
+                ui.form().children(|ui| {
+                    ui.field("Title").children(|ui| {
+                        ui.text_input(&mut form.title)
+                            .placeholder("Display name")
+                            .w_fill()
+                            .autofocus()
+                            .disabled(busy);
+                    });
+                    ui.field("Entry")
+                        .description("Executable, script, HTML, or a folder.")
+                        .children(|ui| {
+                            let changed = ui
+                                .text_input(&mut form.entry)
+                                .placeholder("/path/to/game")
+                                .w_fill()
+                                .disabled(busy)
+                                .changed();
+                            if changed && form.title.trim().is_empty() {
+                                form.title = GameSummary::title_for(Path::new(&form.entry));
+                            }
+                            if ui.button("Browse…").small().disabled(busy).clicked() {
+                                pick = Some(PathPick::Entry);
+                            }
+                        });
+                    ui.field("Working directory")
+                        .description("Blank uses the entry's folder.")
+                        .children(|ui| {
+                            ui.text_input(&mut form.root)
+                                .placeholder("Optional")
+                                .w_fill()
+                                .disabled(busy);
+                            if ui.button("Browse…").small().disabled(busy).clicked() {
+                                pick = Some(PathPick::Root);
+                            }
+                        });
+                    ui.field("Cover")
+                        .description("Optional image; automatic cover otherwise.")
+                        .children(|ui| {
+                            ui.text_input(&mut form.cover_text)
+                                .placeholder("Optional")
+                                .w_fill()
+                                .disabled(busy);
+                            if ui.button("Browse…").small().disabled(busy).clicked() {
+                                pick = Some(PathPick::Cover);
+                            }
+                        });
+                    ui.field("Arguments")
+                        .description("One literal argument per line.")
+                        .children(|ui| {
+                            ui.text_input(&mut form.arguments)
+                                .placeholder("--fullscreen")
+                                .multiline(3)
+                                .w_fill()
+                                .disabled(busy);
+                        });
+                    ui.field("Runner").children(|ui| {
+                        if ui
+                            .select(&mut form.runner, &RUNNERS)
+                            .w_fill()
+                            .disabled(busy)
+                            .changed()
+                        {
+                            form.runner_changed = true;
+                        }
+                    });
+                    if form.runner == RunnerKind::External {
+                        ui.field("External command")
+                            .description("Bare names resolve through PATH.")
+                            .children(|ui| {
+                                ui.text_input(&mut form.command)
+                                    .placeholder("/usr/bin/program")
+                                    .w_fill()
+                                    .disabled(busy);
+                                if ui.button("Browse…").small().disabled(busy).clicked() {
+                                    pick = Some(PathPick::Command);
+                                }
+                            });
+                    }
+                    if !form.runner_changed && form.id.is_none() {
+                        ui.text("The runner is inferred from the entry until you change it.")
+                            .text_sm()
+                            .muted();
+                    }
+                });
+            });
+            let can_save = !form.title.trim().is_empty() && !form.entry.trim().is_empty();
+            ui.row().w_fill().justify_end().gap(8).children(|ui| {
+                if ui.button("Cancel").outline().disabled(busy).clicked() {
+                    cancel = true;
+                }
+                if ui
+                    .button("Save")
+                    .primary()
+                    .disabled(busy || !can_save)
+                    .clicked()
+                {
+                    save = true;
+                }
+            });
+        });
+
+    if let Some(pick) = pick {
+        app.file_pick = Some(pick);
+        ui.show_file_dialog("pick", dialog_for(pick));
+    }
+    if cancel {
+        ui.close_dialog("editor");
+        app.editor = None;
+    } else if save {
+        app.save_editor(form);
+    } else if !ui.is_dialog_open("editor") {
+        app.editor = None;
+    } else {
+        app.editor = Some(form);
+    }
+}
+
+fn dialog_for(pick: PathPick) -> FileDialog {
+    match pick {
+        PathPick::Root => FileDialog::open_folder().title("Choose working directory"),
+        PathPick::Entry => FileDialog::open_file().title("Choose game entry"),
+        PathPick::Cover => FileDialog::open_file().title("Choose cover image"),
+        PathPick::Command => FileDialog::open_file().title("Choose external command"),
+    }
+}
+
+fn apply_pick(form: &mut EditorForm, pick: PathPick, path: &Path) {
+    let text = path.to_string_lossy().into_owned();
+    match pick {
+        PathPick::Entry => {
+            form.entry = text;
+            if form.title.trim().is_empty() {
+                form.title = GameSummary::title_for(path);
+            }
+        }
+        PathPick::Root => form.root = text,
+        PathPick::Cover => {
+            form.cover_text = text;
+            form.cover = Some(path.to_path_buf());
+        }
+        PathPick::Command => form.command = text,
+    }
+}
+
+const RUNNERS: [(RunnerKind, &str); 4] = [
+    (RunnerKind::Native, "Native"),
+    (RunnerKind::Nwjs, "NW.js"),
+    (RunnerKind::Umu, "UMU"),
+    (RunnerKind::External, "External"),
+];
 
 #[cfg(test)]
 mod tests {
@@ -173,5 +381,17 @@ mod tests {
             path_field(" /games/Example "),
             Some(PathBuf::from("/games/Example"))
         );
+    }
+
+    #[test]
+    fn picking_an_entry_derives_the_title_and_keeps_the_path() {
+        let mut form = EditorForm::new();
+        apply_pick(
+            &mut form,
+            PathPick::Entry,
+            Path::new("/games/Example/Game.sh"),
+        );
+        assert_eq!(form.entry, "/games/Example/Game.sh");
+        assert_eq!(form.title, "Game");
     }
 }

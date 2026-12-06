@@ -866,3 +866,45 @@ fn embedded_windows_icons_are_last_resort_covers_and_follow_exe_updates() {
     windows_executable(&program);
     assert_eq!(snapshot(&service).games[0].cover_image, None);
 }
+
+#[test]
+fn named_prefix_deletion_rejects_references_and_removes_idle_prefixes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("data");
+    let prefix = root.join("wine-prefixes/adventure");
+    fs::create_dir_all(prefix.join("drive_c")).unwrap();
+    fs::write(prefix.join("system.reg"), "prefix").unwrap();
+    let program = temp.path().join("Game.exe");
+    windows_executable(&program);
+    let service = Service::new(root.clone());
+    let mut game = draft(&program);
+    game.runner = RunnerKind::Umu;
+    game.explicit_runner = true;
+    game.wine_prefix = Some("adventure".into());
+    let Event::GameSaved { id } = service.dispatch(Message::AddGame(game.clone())).unwrap() else {
+        panic!("save response expected");
+    };
+
+    let error = service
+        .dispatch(Message::RemoveWinePrefix {
+            id: "adventure".into(),
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("assigned"), "{error}");
+    assert!(prefix.exists());
+
+    game.wine_prefix = None;
+    service
+        .dispatch(Message::UpdateGame { id, draft: game })
+        .unwrap();
+    let Event::WinePrefixRemoved { id: removed } = service
+        .dispatch(Message::RemoveWinePrefix {
+            id: "adventure".into(),
+        })
+        .unwrap()
+    else {
+        panic!("prefix removal response expected");
+    };
+    assert_eq!(removed, "adventure");
+    assert!(!prefix.exists());
+}

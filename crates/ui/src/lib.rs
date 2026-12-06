@@ -8,6 +8,10 @@
 
 mod app;
 mod editor;
+mod jobs;
+mod library;
+mod scan;
+mod settings;
 
 use std::io;
 use std::sync::Arc;

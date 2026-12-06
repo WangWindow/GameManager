@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -166,6 +167,110 @@ pub fn prepare_wine_prefix(root: &Path, id: Option<&str>) -> io::Result<()> {
     }
     logging::info!("Wine prefix is ready at {}", prefix.display());
     Ok(())
+}
+
+/// Permanently removes an unlinked, idle named prefix.
+///
+/// The caller must hold the component lock and the profile-use lock, and must
+/// have checked library references under the library lock. This function
+/// rechecks the managed path and refuses a prefix whose `WINEPREFIX` or
+/// `STEAM_COMPAT_DATA_PATH` is present in a readable process environment.
+///
+/// # Errors
+///
+/// Returns an error for the default prefix, an invalid or missing path, a
+/// symlink, a detected running process, or a filesystem failure.
+pub fn remove_wine_prefix(root: &Path, id: &str) -> io::Result<()> {
+    validate_wine_prefix_id(id)?;
+    let path = wine_prefix_path(root, Some(id))?;
+    let parent = checked_prefixes_root(root)?;
+    if path.parent() != Some(parent.as_path()) {
+        return Err(invalid("Wine prefix is outside the managed directory"));
+    }
+    let metadata = fs::symlink_metadata(&path)?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(invalid("Wine prefix must be a real directory, not a link"));
+    }
+    if prefix_in_use(&path)? {
+        return Err(invalid(
+            "Wine prefix is in use by a running process; close it and try again",
+        ));
+    }
+    fs::remove_dir_all(&path)
+}
+
+/// Whether a readable process environment selects this prefix.
+fn prefix_in_use(prefix: &Path) -> io::Result<bool> {
+    let target = prefix.canonicalize()?;
+    let target_pfx = target
+        .join("pfx")
+        .canonicalize()
+        .unwrap_or_else(|_| target.join("pfx"));
+    let current = std::process::id();
+    for entry in fs::read_dir("/proc")? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Ok(pid) = name.parse::<u32>() else {
+            continue;
+        };
+        if pid == current {
+            continue;
+        }
+        let environ = match fs::read(format!("/proc/{pid}/environ")) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            // A process can exit between readdir and open; ESRCH is not a blocker.
+            Err(error) if error.raw_os_error() == Some(3) => continue,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                // A non-dumpable process can hide its environment. Only treat
+                // that as a blocker when the process looks like Wine/UMU;
+                // unrelated system processes must not prevent cleanup.
+                if process_looks_like_wine(pid) {
+                    return Err(io::Error::other(format!(
+                        "cannot read the environment of Wine process {pid}; close it and try again"
+                    )));
+                }
+                let _ = error;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        for item in environ.split(|byte| *byte == 0) {
+            let Some(equal) = item.iter().position(|byte| *byte == b'=') else {
+                continue;
+            };
+            let (key, value) = (&item[..equal], &item[equal + 1..]);
+            if key != b"WINEPREFIX" && key != b"STEAM_COMPAT_DATA_PATH" {
+                continue;
+            }
+            if value.is_empty() {
+                continue;
+            }
+            let selected = Path::new(std::ffi::OsStr::from_bytes(value));
+            let resolved = selected
+                .canonicalize()
+                .unwrap_or_else(|_| selected.to_path_buf());
+            if resolved == target || resolved == target_pfx {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn process_looks_like_wine(pid: u32) -> bool {
+    let mut text = String::new();
+    for file in ["comm", "cmdline"] {
+        if let Ok(bytes) = fs::read(format!("/proc/{pid}/{file}")) {
+            text.push_str(&String::from_utf8_lossy(&bytes));
+            text.push(' ');
+        }
+    }
+    let text = text.to_ascii_lowercase();
+    text.contains("wine") || text.contains("umu") || text.contains("proton")
 }
 
 /// Starts a Wine tool in the selected prefix without waiting for it to exit.

@@ -160,7 +160,8 @@ results cannot be imported; only selected entries are imported.
 - pass 1: CPUI shell, snapshot, library list/search, launch, add/edit, launch
   recovery; typed paths; legacy GPUI crates removed; version 0.12.0. Not a
   release.
-- pass 2: scan dialog, settings tabs, components/Python/profiles, file pickers,
-  covers, remove, progress, parity checks.
+- pass 2: Bottles-style header, library cards, scan dialog, components/Python/
+  profiles/maintenance/settings pages, file pickers, covers, drag-and-drop,
+  remove, Wine prefix deletion; parity checks.
 - pass 3: visual and Wayland validation, parity checks, docs/CI, then decide
   whether to merge. Pushing or tagging needs approval.

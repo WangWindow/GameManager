@@ -81,6 +81,7 @@ PrepareWine
 PrepareWinePrefix { id }
 RunWineTool { id, program }
 InstallPython
+RemoveWinePrefix { id }
 ClearLog
 SavePreferences(Preferences)
 ```
@@ -88,8 +89,8 @@ SavePreferences(Preferences)
 `Event` is the matching response vocabulary: `Snapshot`, `GameSaved`,
 `GameRemoved`, `ProfilesListed`, `OrphanProfileRemoved`, `Scanned`, `Imported`,
 `PathsImported`, `ComponentChanged`, `WinePrepared`,
-`WinePrefixPrepared`, `WineToolStarted`, `PythonInstalled`, `LogCleared`, and
-`PreferencesSaved`.
+`WinePrefixPrepared`, `WinePrefixRemoved`, `WineToolStarted`, `PythonInstalled`,
+`LogCleared`, and `PreferencesSaved`.
 
 The CPUI app drains an `mpsc` queue in `App::update`; workers send a typed
 job and wake the app. The CLI runs the same application messages
@@ -229,20 +230,20 @@ change persisted targets, runtime locations, or Wine prefixes.
 The desktop is a CPUI app with native window decorations and CPUI's default
 light/dark themes:
 
-- library page with Refresh, Add game, search, a virtual list, and a status bar;
+- library page with Refresh, Add game, Scan, search, sort, a virtualized card
+  grid, and a status bar;
 - launch results distinguish a running process, a wrapper handoff, an early
   exit, and an unconfirmed start; a failure card offers the recorded log and
   entry relocation;
-- Add/Edit is one dialog over a typed draft. Existing cover and Wine prefix
-  fields are preserved; the current pass has no cover or prefix picker;
-- scan, settings, components, Python, profiles, covers, and file pickers are
-  not yet restored.
-
-CPUI reads the desktop's appearance, uses system fonts with fontconfig
-fallback, and provides AccessKit semantics for its built-in widgets. The
-virtual list keeps large libraries cheap. A responsive card grid, cover
-cropping, and custom title-bar treatment, if needed, are application work, not
-UI-framework work.
+- Add/Edit is one dialog over a typed draft with native file pickers; existing
+  cover and Wine prefix fields are preserved;
+- a scan dialog uses the desktop portal folder picker, depth, preferred runner,
+  and exclusion expressions, then imports selected candidates;
+- Management pages cover shared components, Wine prefixes, managed Python,
+  profiles, maintenance paths/log actions, and general preferences;
+- library cards show covers decoded and cropped on a worker thread; the card
+  grid is virtualized by rows. Native window decorations and CPUI's default
+  themes are used; there is no project-owned widget crate.
 
 Application contract tests live in `crates/app/tests/{library,scan,service}.rs`.
 Runner and component contract tests live in `crates/plugin/tests/`. Tests that

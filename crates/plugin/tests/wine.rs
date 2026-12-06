@@ -228,3 +228,33 @@ fn wine_tools_start_through_the_managed_launcher_and_validate_programs() {
     fs::write(&fake_exe, "not a PE despite the extension").unwrap();
     assert!(start_wine_tool(&root, Some("alpha"), Some(&fake_exe)).is_err());
 }
+
+#[test]
+fn named_prefix_removal_rejects_default_links_and_active_use() {
+    use gamemanager_plugin::remove_wine_prefix;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("data");
+    let alpha = root.join("wine-prefixes/alpha");
+    ready_prefix(&alpha);
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("wine-prefixes/beta")).unwrap();
+
+    assert!(remove_wine_prefix(&root, "default").is_err());
+    assert!(remove_wine_prefix(&root, "beta").is_err());
+    assert!(outside.exists());
+
+    let mut child = std::process::Command::new("/bin/sleep")
+        .arg("2")
+        .env("WINEPREFIX", &alpha)
+        .spawn()
+        .unwrap();
+    let error = remove_wine_prefix(&root, "alpha").unwrap_err();
+    assert!(error.to_string().contains("in use"), "{error}");
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    remove_wine_prefix(&root, "alpha").unwrap();
+    assert!(!alpha.exists());
+}

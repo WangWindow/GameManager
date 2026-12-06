@@ -11,5 +11,5 @@ pub use component::{install, installed, remove, require};
 pub use umu::prepare;
 pub use wine::{
     prefix as wine_prefix, prefix_ready, prepare as prepare_wine, prepare_wine_prefix,
-    ready as wine_ready, start_wine_tool, wine_list, wine_prefix_path,
+    ready as wine_ready, remove_wine_prefix, start_wine_tool, wine_list, wine_prefix_path,
 };
