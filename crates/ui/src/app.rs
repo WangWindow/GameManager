@@ -8,15 +8,22 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use cpui::{App, AppControl, Bitmap, IconName, Tone, Ui, Waker};
 
 use gamemanager_api::{
-    ApiError, Context, Event, LaunchExit, LaunchOutcome, LaunchReport, LibrarySort, Message,
-    OperationProgress, ProfileSummary, RunnerKind, Snapshot,
+    ApiError, Context, Event, LaunchExit, LibrarySort, Message, OperationProgress, ProfileSummary,
+    RunnerKind, Snapshot,
 };
 
+use crate::dialogs;
 use crate::editor::{self, EditorForm, PathPick};
 use crate::jobs::{self, Job, MessageJob};
+use crate::launch::{
+    LaunchFeedback, PendingLaunch, exit_feedback, launch_status, progress_text, waits_for_exit,
+};
 use crate::library;
 use crate::scan::{self, ScanState};
 use crate::settings;
+
+#[cfg(test)]
+use gamemanager_api::LaunchReport;
 
 const VIEWS: [(View, &str); 2] = [(View::Library, "Library"), (View::Manage, "Manage")];
 const SORTS: [(LibrarySort, &str); 3] = [
@@ -49,24 +56,6 @@ pub(crate) const MANAGE_TABS: [(ManageTab, &str); 5] = [
     (ManageTab::Maintenance, "Maintenance"),
     (ManageTab::Settings, "Settings"),
 ];
-
-/// A surviving launch that may still report its final exit.
-pub(crate) struct PendingLaunch {
-    pub(crate) generation: u64,
-    pub(crate) id: u64,
-    pub(crate) log: Option<PathBuf>,
-}
-
-/// One actionable launch message shown above the library.
-#[derive(Clone)]
-pub(crate) struct LaunchFeedback {
-    pub(crate) game_id: u64,
-    pub(crate) heading: String,
-    pub(crate) message: String,
-    pub(crate) tone: Tone,
-    pub(crate) log: Option<PathBuf>,
-    pub(crate) missing_entry: Option<PathBuf>,
-}
 
 /// The one window's presentation state.
 pub(crate) struct GameManager {
@@ -352,40 +341,12 @@ impl GameManager {
         log: Option<PathBuf>,
         result: Result<LaunchExit, ApiError>,
     ) {
-        match result {
-            Ok(exit) if !exit.success => {
-                let message = format!(
-                    "{}: {} exited with {}.",
-                    title,
-                    runner_actor(runner),
-                    exit.status
-                );
-                self.launch_feedback = Some(LaunchFeedback {
-                    game_id: id,
-                    heading: "Launch process failed".into(),
-                    message,
-                    tone: Tone::Danger,
-                    log,
-                    missing_entry: None,
-                });
+        if let Some((feedback, status)) = exit_feedback(id, title, runner, log, result) {
+            if let Some(feedback) = feedback {
+                self.launch_feedback = Some(feedback);
             }
-            Ok(_) => {
-                if runner == RunnerKind::Umu {
-                    self.status = format!("UMU session ended for {title}");
-                }
-            }
-            Err(error) => {
-                self.launch_feedback = Some(LaunchFeedback {
-                    game_id: id,
-                    heading: "Launch status unclear".into(),
-                    message: format!(
-                        "Could not determine the launch exit status for {title}: {}",
-                        error.message
-                    ),
-                    tone: Tone::Warning,
-                    log,
-                    missing_entry: None,
-                });
+            if let Some(status) = status {
+                self.status = status;
             }
         }
     }
@@ -616,166 +577,9 @@ impl GameManager {
             });
     }
 
-    fn feedback_card(&mut self, ui: &mut Ui<'_>) {
-        let Some(feedback) = self.launch_feedback.clone() else {
-            return;
-        };
-        let mut dismiss = false;
-        let mut locate = false;
-        let mut open_log = None;
-        ui.card().children(|ui| {
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.text(&feedback.heading)
-                    .font_semibold()
-                    .truncate()
-                    .w_fill();
-                if ui.button("Dismiss").ghost().small().clicked() {
-                    dismiss = true;
-                }
-            });
-            ui.alert(&feedback.message).tone(feedback.tone);
-            ui.row().w_fill().gap(8).children(|ui| {
-                if let Some(log) = &feedback.log
-                    && ui
-                        .button("Open launch log")
-                        .icon(IconName::FileText)
-                        .outline()
-                        .small()
-                        .clicked()
-                {
-                    open_log = Some(log.clone());
-                }
-                if feedback.missing_entry.is_some()
-                    && ui
-                        .button("Locate entry…")
-                        .icon(IconName::FolderOpen)
-                        .primary()
-                        .small()
-                        .clicked()
-                {
-                    locate = true;
-                }
-            });
-        });
-        if let Some(path) = open_log
-            && std::process::Command::new("xdg-open")
-                .arg(&path)
-                .spawn()
-                .is_err()
-        {
-            ui.toast("Could not open the launch log").danger();
-        }
-        if dismiss {
-            self.launch_feedback = None;
-        }
-        if locate {
-            let Some(game) = self
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| {
-                    snapshot
-                        .games
-                        .iter()
-                        .find(|game| game.id == feedback.game_id)
-                })
-                .cloned()
-            else {
-                self.launch_feedback = None;
-                self.status = "That game is no longer in the library.".into();
-                return;
-            };
-            let mut form = EditorForm::from_game(&game);
-            form.recovery_missing = feedback.missing_entry.clone();
-            self.editor = Some(form);
-            self.launch_feedback = None;
-            ui.open_dialog("editor");
-        }
-    }
-
-    fn remove_dialog(&mut self, ui: &mut Ui<'_>) {
-        let Some(id) = self.remove_id else {
-            return;
-        };
-        let Some(title) = self
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.games.iter().find(|game| game.id == id))
-            .map(|game| game.title.clone())
-        else {
-            self.remove_id = None;
-            return;
-        };
-        if !ui.is_dialog_open("remove") {
-            ui.open_dialog("remove");
-        }
-        let confirmed = ui
-            .alert_dialog("remove", format!("Remove {title}?"))
-            .description("The library entry is removed. Game files, profiles, and saves stay.")
-            .confirm("Remove")
-            .danger()
-            .confirmed();
-        if confirmed {
-            self.remove_game(id);
-        } else if !ui.is_dialog_open("remove") {
-            self.remove_id = None;
-        }
-    }
-
-    fn remove_wine_prefix_dialog(&mut self, ui: &mut Ui<'_>) {
-        let Some(id) = self.remove_wine_prefix.clone() else {
-            return;
-        };
-        if !ui.is_dialog_open("remove-wine-prefix") {
-            ui.open_dialog("remove-wine-prefix");
-        }
-        let confirmed = ui
-            .alert_dialog("remove-wine-prefix", format!("Delete Wine prefix {id}?"))
-            .description(
-                "This permanently removes the prefix registry, drive_c, and saves inside it.                  Close games and Wine tools using it first.",
-            )
-            .confirm("Delete prefix")
-            .danger()
-            .confirmed();
-        if confirmed {
-            self.remove_wine_prefix = None;
-            self.dispatch_message(
-                Message::RemoveWinePrefix { id },
-                MessageJob::WinePrefix,
-                "Deleting Wine prefix…",
-            );
-        } else if !ui.is_dialog_open("remove-wine-prefix") {
-            self.remove_wine_prefix = None;
-        }
-    }
-
-    fn remove_profile_dialog(&mut self, ui: &mut Ui<'_>) {
-        let Some(id) = self.remove_profile_id else {
-            return;
-        };
-        if !ui.is_dialog_open("remove-profile") {
-            ui.open_dialog("remove-profile");
-        }
-        let confirmed = ui
-            .alert_dialog("remove-profile", format!("Delete profile {id}?"))
-            .description("This permanently removes the profile folder and every save inside it.")
-            .confirm("Delete profile")
-            .danger()
-            .confirmed();
-        if confirmed {
-            self.remove_profile_id = None;
-            self.dispatch_message(
-                Message::RemoveOrphanProfile { id },
-                MessageJob::Profiles,
-                "Deleting profile…",
-            );
-        } else if !ui.is_dialog_open("remove-profile") {
-            self.remove_profile_id = None;
-        }
-    }
-
     fn shell(&mut self, ui: &mut Ui<'_>) {
         let (add, scan, refresh) = self.header(ui);
-        self.feedback_card(ui);
+        dialogs::feedback_card(self, ui);
         ui.column()
             .w_fill()
             .h_fill()
@@ -830,109 +634,9 @@ impl App for GameManager {
         }
         editor::editor_dialog(self, ui);
         scan::scan_dialog(self, ui);
-        self.remove_dialog(ui);
-        self.remove_profile_dialog(ui);
-        self.remove_wine_prefix_dialog(ui);
-    }
-}
-
-/// What the startup observation did and did not confirm. `Started` is a
-/// running process, not an observed game window.
-pub(crate) fn launch_status(report: &LaunchReport, runner: RunnerKind) -> String {
-    match &report.outcome {
-        LaunchOutcome::Started => {
-            format!("Process started for {}; window not confirmed", report.title)
-        }
-        LaunchOutcome::HandedOff => {
-            let launcher = if runner == RunnerKind::Umu {
-                "UMU"
-            } else {
-                "Launcher"
-            };
-            format!(
-                "{launcher} started for {}; game startup not confirmed",
-                report.title
-            )
-        }
-        LaunchOutcome::Exited { status } => {
-            format!("{} exited during startup ({status})", report.title)
-        }
-        LaunchOutcome::Unconfirmed => format!(
-            "Process started for {}; startup could not be confirmed",
-            report.title
-        ),
-    }
-}
-
-/// Only a surviving process can report a later exit.
-pub(crate) fn waits_for_exit(outcome: &LaunchOutcome) -> bool {
-    !matches!(outcome, LaunchOutcome::Exited { .. })
-}
-
-pub(crate) fn runner_actor(runner: RunnerKind) -> &'static str {
-    match runner {
-        RunnerKind::Native => "The game",
-        RunnerKind::Nwjs => "NW.js",
-        RunnerKind::Umu => "UMU",
-        RunnerKind::External => "The custom command",
-    }
-}
-
-pub(crate) fn progress_text(progress: OperationProgress) -> String {
-    match progress {
-        OperationProgress::Downloading {
-            artifact,
-            downloaded,
-            total: Some(total),
-        } if total > 0 => format!(
-            "Downloading {artifact}: {:.0}%",
-            downloaded as f32 / total as f32 * 100.0
-        ),
-        OperationProgress::Downloading { artifact, .. } => {
-            format!("Downloading {artifact}")
-        }
-        OperationProgress::Working { label } => label.to_owned(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn report(outcome: LaunchOutcome) -> LaunchReport {
-        LaunchReport {
-            title: "Example".into(),
-            outcome,
-            log: None,
-        }
-    }
-
-    #[test]
-    fn started_describes_a_process_not_a_window() {
-        let status = launch_status(&report(LaunchOutcome::Started), RunnerKind::Native);
-        assert!(status.contains("window not confirmed"));
-        assert!(!status.to_lowercase().contains("window opened"));
-    }
-
-    #[test]
-    fn handed_off_does_not_claim_the_game_started() {
-        let status = launch_status(&report(LaunchOutcome::HandedOff), RunnerKind::Umu);
-        assert!(status.contains("UMU started"));
-        assert!(status.contains("game startup not confirmed"));
-    }
-
-    #[test]
-    fn only_surviving_outcomes_wait_for_the_callback() {
-        for outcome in [
-            LaunchOutcome::Started,
-            LaunchOutcome::HandedOff,
-            LaunchOutcome::Unconfirmed,
-        ] {
-            assert!(waits_for_exit(&outcome));
-        }
-        assert!(!waits_for_exit(&LaunchOutcome::Exited {
-            status: "exit status: 0".into(),
-        }));
+        dialogs::remove_dialog(self, ui);
+        dialogs::remove_profile_dialog(self, ui);
+        dialogs::remove_wine_prefix_dialog(self, ui);
     }
 }
 

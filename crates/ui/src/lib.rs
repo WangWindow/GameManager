@@ -7,8 +7,10 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod dialogs;
 mod editor;
 mod jobs;
+mod launch;
 mod library;
 mod scan;
 mod settings;
