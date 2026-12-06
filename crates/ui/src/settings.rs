@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use cpui::Ui;
+use cpui::{FileDialog, Ui};
 
 use gamemanager_api::{Level, MAX_DEPTH, Message};
 
@@ -46,6 +46,22 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut prepare = None;
     let mut delete_prefix = None;
     let mut create_prefix = false;
+    let mut winecfg = None;
+    let mut run_program = None;
+
+    if let Some(prefix) = app.wine_tool_prefix.take()
+        && let Some(paths) = ui.file_dialog_result("wine-program")
+        && let Some(program) = paths.first()
+    {
+        app.dispatch_message(
+            Message::RunWineTool {
+                id: prefix,
+                program: Some(program.clone()),
+            },
+            MessageJob::WineTool,
+            "Starting Wine tool…",
+        );
+    }
 
     ui.column().w_fill().gap(12).children(|ui| {
         ui.heading("Shared components");
@@ -143,6 +159,24 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                         prepare = Some(prefix.id.clone());
                     }
                     if ui
+                        .button("Winecfg")
+                        .small()
+                        .outline()
+                        .disabled(busy || !prefix.ready)
+                        .clicked()
+                    {
+                        winecfg = Some(Some(prefix.id.clone()));
+                    }
+                    if ui
+                        .button("Run program…")
+                        .small()
+                        .outline()
+                        .disabled(busy || !prefix.ready)
+                        .clicked()
+                    {
+                        run_program = Some(Some(prefix.id.clone()));
+                    }
+                    if ui
                         .button("Delete")
                         .small()
                         .ghost()
@@ -224,6 +258,23 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
     if let Some(id) = delete_prefix {
         app.remove_wine_prefix = Some(id);
         ui.open_dialog("remove-wine-prefix");
+    }
+    if let Some(prefix) = winecfg {
+        app.dispatch_message(
+            Message::RunWineTool {
+                id: prefix,
+                program: None,
+            },
+            MessageJob::WineTool,
+            "Starting Wine configuration…",
+        );
+    }
+    if let Some(prefix) = run_program {
+        app.wine_tool_prefix = Some(prefix);
+        ui.show_file_dialog(
+            "wine-program",
+            FileDialog::open_file().title("Choose a Windows program"),
+        );
     }
     if create_prefix {
         let id = app.new_prefix.trim().to_owned();

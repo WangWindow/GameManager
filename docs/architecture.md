@@ -239,8 +239,9 @@ light/dark themes:
   cover and Wine prefix fields are preserved;
 - a scan dialog uses the desktop portal folder picker, depth, preferred runner,
   and exclusion expressions, then imports selected candidates;
-- Management pages cover shared components, Wine prefixes, managed Python,
-  profiles, maintenance paths/log actions, and general preferences;
+- Management pages cover shared components, Wine prefixes (create, repair,
+  Winecfg, run a program, delete), managed Python, profiles, maintenance
+  paths/log actions, and general preferences;
 - library cards show covers decoded and cropped on a worker thread; the card
   grid is virtualized by rows. Native window decorations and CPUI's default
   themes are used; there is no project-owned widget crate.

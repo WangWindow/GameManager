@@ -21,6 +21,7 @@ pub(crate) enum MessageJob {
     Component,
     Python,
     WinePrefix,
+    WineTool,
     Scan,
     Import,
     PathsImported,
