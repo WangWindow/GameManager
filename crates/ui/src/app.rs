@@ -597,10 +597,6 @@ impl GameManager {
             .bg(theme.background)
             .when(custom_title_bar, |row| row.drag_window())
             .children(|ui| {
-                ui.icon(IconName::Play)
-                    .size(theme.font_size)
-                    .text_color(theme.accent);
-                ui.text("GameManager").text_sm().font_semibold();
                 ui.segmented(&mut self.view)
                     .small()
                     .aria_label("Section")

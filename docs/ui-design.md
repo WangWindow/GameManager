@@ -7,9 +7,10 @@ No winc code is copied, and all widgets remain CPUI widgets.
 
 ## Principles
 
-- **One chrome row.** The top bar is also the title bar. It holds the brand, the
-  Library/Manage switcher, page actions, and — when the application draws its
-  own chrome — the window buttons. There is no second title strip.
+- **One chrome row.** The top bar is also the title bar. It starts with the
+  Library/Manage switcher, then page actions, and — when the application draws
+  its own chrome — the window buttons. There is no second title strip and no
+  separate wordmark in the content.
 - **One navigation row.** Library search and sort, or the management tabs, sit
   in a second 40px row. Page bodies start below it.
 - **Grouped rows, not a card per item.** A settings or management group is one
