@@ -13,6 +13,7 @@ use gamemanager_api::{
 };
 
 use crate::chrome;
+use crate::design::{NAV_BAR_HEIGHT, ROW_GAP, STATUS_BAR_HEIGHT, TOP_BAR_HEIGHT, WINDOW_MARGIN};
 use crate::dialogs;
 use crate::editor::{self, EditorForm, PathPick};
 use crate::jobs::{self, Job, MessageJob};
@@ -581,20 +582,25 @@ impl GameManager {
     fn header(&mut self, ui: &mut Ui<'_>) -> (bool, bool, bool, bool) {
         let busy = self.busy.is_some();
         let library = self.view == View::Library;
+        let custom_title_bar = self.custom_title_bar;
+        let theme = ui.theme();
         let mut add = false;
         let mut scan = false;
         let mut refresh = false;
         let mut sort_changed = false;
         ui.row()
             .w_fill()
+            .h(TOP_BAR_HEIGHT)
             .items_center()
-            .gap(12)
-            .px(16)
-            .py(10)
+            .gap(ROW_GAP)
+            .px(WINDOW_MARGIN)
+            .bg(theme.background)
+            .when(custom_title_bar, |row| row.drag_window())
             .children(|ui| {
-                if !self.custom_title_bar {
-                    ui.text("GameManager").text_size(18.0).font_semibold();
-                }
+                ui.icon(IconName::Play)
+                    .size(theme.font_size)
+                    .text_color(theme.accent);
+                ui.text("GameManager").text_sm().font_semibold();
                 ui.segmented(&mut self.view)
                     .small()
                     .aria_label("Section")
@@ -609,6 +615,7 @@ impl GameManager {
                         .button("Add game")
                         .icon(IconName::Plus)
                         .primary()
+                        .small()
                         .disabled(busy)
                         .clicked()
                     {
@@ -618,6 +625,7 @@ impl GameManager {
                         .button("Scan")
                         .icon(IconName::Folder)
                         .outline()
+                        .small()
                         .disabled(busy)
                         .clicked()
                     {
@@ -627,19 +635,26 @@ impl GameManager {
                 if ui
                     .button("Refresh")
                     .icon(IconName::Refresh)
-                    .outline()
+                    .ghost()
+                    .small()
+                    .icon_only()
+                    .tooltip("Refresh")
                     .disabled(busy)
                     .clicked()
                 {
                     refresh = true;
                 }
+                if custom_title_bar {
+                    ui.container(cpui::Style::default().w(1).h(20).bg(theme.border));
+                    chrome::window_controls(ui);
+                }
             });
         ui.row()
             .w_fill()
+            .h(NAV_BAR_HEIGHT)
             .items_center()
-            .gap(8)
-            .px(16)
-            .pb(10)
+            .gap(ROW_GAP)
+            .px(WINDOW_MARGIN)
             .children(|ui| {
                 if library {
                     ui.text_input(&mut self.search)
@@ -678,10 +693,10 @@ impl GameManager {
         let muted = ui.theme().muted;
         ui.row()
             .w_fill()
+            .h(STATUS_BAR_HEIGHT)
             .items_center()
-            .gap(8)
-            .px(16)
-            .py(6)
+            .gap(6)
+            .px(WINDOW_MARGIN)
             .bg(muted)
             .children(|ui| {
                 if self.busy.is_some() {
@@ -697,7 +712,6 @@ impl GameManager {
     }
 
     fn shell(&mut self, ui: &mut Ui<'_>) {
-        chrome::title_bar(self, ui);
         let (add, scan, refresh, sort_changed) = self.header(ui);
         dialogs::feedback_card(self, ui);
         ui.column()
@@ -986,6 +1000,40 @@ mod page_render_tests {
         assert!(output.damaged > 0.0);
         context.frame(&mut target, &mut app);
         if let Ok(path) = std::env::var("CPUI_SETTINGS_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+
+    #[test]
+    fn python_page_renders_offscreen() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(super::render_tests::snapshot());
+        app.view = View::Manage;
+        app.manage = ManageTab::Python;
+        app.custom_title_bar = true;
+        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
+        let mut context = cpui::Context::new(cpui::Theme::dark());
+        let output = context.frame(&mut target, &mut app);
+        assert!(output.damaged > 0.0);
+        context.frame(&mut target, &mut app);
+        if let Ok(path) = std::env::var("CPUI_PYTHON_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+
+    #[test]
+    fn maintenance_page_renders_offscreen() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(super::render_tests::snapshot());
+        app.view = View::Manage;
+        app.manage = ManageTab::Maintenance;
+        app.custom_title_bar = true;
+        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
+        let mut context = cpui::Context::new(cpui::Theme::dark());
+        let output = context.frame(&mut target, &mut app);
+        assert!(output.damaged > 0.0);
+        context.frame(&mut target, &mut app);
+        if let Ok(path) = std::env::var("CPUI_MAINTENANCE_SNAPSHOT") {
             write_ppm(&target, &path);
         }
     }

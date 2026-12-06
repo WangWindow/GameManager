@@ -5,11 +5,12 @@ use cpui::{Bitmap, IconName, Ui};
 use gamemanager_api::{GameSummary, LibrarySort};
 
 use crate::app::GameManager;
+use crate::design::{CONTROL_GAP, PAGE_PADDING, SECTION_GAP};
 
-const CARD_WIDTH: f32 = 244.0;
-const CARD_HEIGHT: f32 = 244.0;
-const COVER_HEIGHT: f32 = 124.0;
-const GAP: f32 = 16.0;
+const CARD_WIDTH: f32 = 240.0;
+const CARD_HEIGHT: f32 = 248.0;
+const COVER_HEIGHT: f32 = 136.0;
+const GAP: f32 = SECTION_GAP;
 
 /// Shows the library as a responsive card grid with a final add tile.
 pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
@@ -33,85 +34,91 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut log = None;
     let mut setup = false;
 
-    ui.column().w_fill().h_fill().p(16).gap(12).children(|ui| {
-        if let Some(error) = app.error.clone() {
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.alert(error).danger().title("Could not refresh library");
-                if ui.button("Retry").outline().small().clicked() {
-                    retry = true;
-                }
-            });
-        }
-
-        if indices.is_empty() {
-            ui.empty("No games yet")
-                .icon(IconName::Play)
-                .description("Add a game to start building your library.")
-                .children(|ui| {
-                    if ui.button("Add game").primary().clicked() {
-                        add = true;
+    ui.column()
+        .w_fill()
+        .h_fill()
+        .p(PAGE_PADDING)
+        .gap(SECTION_GAP)
+        .children(|ui| {
+            if let Some(error) = app.error.clone() {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.alert(error).danger().title("Could not refresh library");
+                    if ui.button("Retry").outline().small().clicked() {
+                        retry = true;
                     }
                 });
-        } else {
-            let width = ui.window_size().0;
-            let columns = ((width - 32.0 + GAP) / (CARD_WIDTH + GAP))
-                .floor()
-                .clamp(1.0, 6.0) as usize;
-            let rows = (indices.len() + 1).div_ceil(columns);
-            ui.list(rows)
-                .row_height(CARD_HEIGHT)
-                .fill()
-                .show(|ui, row| {
-                    ui.row().w_fill().gap(GAP).items_start().children(|ui| {
-                        for column in 0..columns {
-                            let index = row * columns + column;
-                            if let Some(&game_index) = indices.get(index) {
-                                let game = &snapshot.games[game_index];
-                                ui.key(game.id, |ui| {
-                                    card(
-                                        ui,
-                                        game,
-                                        theme,
-                                        busy,
-                                        covers
-                                            .get(&game.id)
-                                            .filter(|(path, _)| {
-                                                game.cover_image.as_deref() == Some(path.as_path())
-                                            })
-                                            .map(|(_, bitmap)| bitmap),
-                                        |action| match action {
-                                            Action::Play => play = Some(game.id),
-                                            Action::Edit => edit = Some(game.id),
-                                            Action::Remove => remove = Some(game.id),
-                                            Action::Log => log = Some(game.id),
-                                            Action::Setup => setup = true,
-                                        },
-                                    );
-                                });
-                            } else if index == indices.len() {
-                                ui.card().w(CARD_WIDTH).h(CARD_HEIGHT).children(|ui| {
-                                    ui.column()
-                                        .w_fill()
-                                        .h_fill()
-                                        .justify_center()
-                                        .items_center()
-                                        .children(|ui| {
-                                            if ui
-                                                .button("Add game")
-                                                .icon(IconName::Plus)
-                                                .outline()
-                                                .clicked()
-                                            {
-                                                add = true;
-                                            }
-                                        });
-                                });
-                            }
+            }
+
+            if indices.is_empty() {
+                ui.empty("No games yet")
+                    .icon(IconName::Play)
+                    .description("Add a game to start building your library.")
+                    .children(|ui| {
+                        if ui.button("Add game").primary().clicked() {
+                            add = true;
                         }
                     });
-                });
-        }
-    });
+            } else {
+                let width = ui.window_size().0;
+                let columns = ((width - 2.0 * PAGE_PADDING + GAP) / (CARD_WIDTH + GAP))
+                    .floor()
+                    .clamp(1.0, 6.0) as usize;
+                let rows = (indices.len() + 1).div_ceil(columns);
+                ui.list(rows)
+                    .row_height(CARD_HEIGHT)
+                    .fill()
+                    .show(|ui, row| {
+                        ui.row().w_fill().gap(GAP).items_start().children(|ui| {
+                            for column in 0..columns {
+                                let index = row * columns + column;
+                                if let Some(&game_index) = indices.get(index) {
+                                    let game = &snapshot.games[game_index];
+                                    ui.key(game.id, |ui| {
+                                        card(
+                                            ui,
+                                            game,
+                                            theme,
+                                            busy,
+                                            covers
+                                                .get(&game.id)
+                                                .filter(|(path, _)| {
+                                                    game.cover_image.as_deref()
+                                                        == Some(path.as_path())
+                                                })
+                                                .map(|(_, bitmap)| bitmap),
+                                            |action| match action {
+                                                Action::Play => play = Some(game.id),
+                                                Action::Edit => edit = Some(game.id),
+                                                Action::Remove => remove = Some(game.id),
+                                                Action::Log => log = Some(game.id),
+                                                Action::Setup => setup = true,
+                                            },
+                                        );
+                                    });
+                                } else if index == indices.len() {
+                                    ui.card().w(CARD_WIDTH).h(CARD_HEIGHT).children(|ui| {
+                                        ui.column()
+                                            .w_fill()
+                                            .h_fill()
+                                            .justify_center()
+                                            .items_center()
+                                            .children(|ui| {
+                                                if ui
+                                                    .button("Add game")
+                                                    .icon(IconName::Plus)
+                                                    .outline()
+                                                    .clicked()
+                                                {
+                                                    add = true;
+                                                }
+                                            });
+                                    });
+                                }
+                            }
+                        });
+                    });
+            }
+        });
 
     if let Some(id) = play {
         app.start_launch(id);
@@ -178,7 +185,7 @@ fn card(
                 ui.badge("Setup needed").warning().icon(IconName::Warning);
             }
             ui.spacer();
-            ui.row().w_fill().gap(6).children(|ui| {
+            ui.row().w_fill().gap(CONTROL_GAP).children(|ui| {
                 if game.needs_setup {
                     if ui
                         .button("Set up")

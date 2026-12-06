@@ -2,11 +2,15 @@
 
 use std::path::Path;
 
-use cpui::{FileDialog, FileDialogOutcome, Ui};
+use cpui::{FileDialog, FileDialogOutcome, IconName, Ui};
 
 use gamemanager_api::{Level, MAX_DEPTH, Message};
 
 use crate::app::{GameManager, ManageTab};
+use crate::design::{
+    CONTROL_GAP, PAGE_PADDING, ROW_GAP, ROW_PADDING_Y, SECTION_GAP, page_header, section_label,
+    setting_row,
+};
 use crate::jobs::MessageJob;
 
 const LEVELS: [(Level, &str); 5] = [
@@ -22,7 +26,7 @@ pub(crate) fn manage(app: &mut GameManager, ui: &mut Ui<'_>) {
     ui.column()
         .w_fill()
         .h_fill()
-        .p(16)
+        .p(PAGE_PADDING)
         .children(|ui| match app.manage {
             ManageTab::Components => components(app, ui),
             ManageTab::Python => python(app, ui),
@@ -73,180 +77,206 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
         }
     }
 
-    ui.column().w_fill().gap(12).children(|ui| {
-        ui.heading("Shared components");
-        for status in &components {
-            ui.card().children(|ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.text(status.component.label()).font_semibold().w_fill();
-                    if let Some(version) = &status.version {
-                        ui.badge(format!("Installed · {version}")).success();
-                        if ui
-                            .button(if status.component == gamemanager_api::Component::Nwjs {
-                                "Update"
+    ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
+        page_header(
+            ui,
+            "Components",
+            "Shared runners, Wine prefixes, and the tools used to start games.",
+        );
+
+        section_label(ui, "Shared components");
+        ui.card().children(|ui| {
+            ui.column().w_fill().children(|ui| {
+                for (index, status) in components.iter().enumerate() {
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(ROW_GAP)
+                        .py(ROW_PADDING_Y)
+                        .children(|ui| {
+                            ui.column().gap(2).w_fill().children(|ui| {
+                                ui.text(status.component.label()).font_semibold();
+                                ui.text(status.directory.display())
+                                    .text_sm()
+                                    .mono()
+                                    .muted()
+                                    .truncate();
+                            });
+                            if let Some(version) = &status.version {
+                                ui.badge(format!("Installed · {version}")).success();
+                                if ui
+                                    .button(
+                                        if status.component == gamemanager_api::Component::Nwjs {
+                                            "Update"
+                                        } else {
+                                            "Repair"
+                                        },
+                                    )
+                                    .small()
+                                    .outline()
+                                    .disabled(busy)
+                                    .clicked()
+                                {
+                                    update = Some(status.component);
+                                }
+                                if ui.button("Remove").small().ghost().disabled(busy).clicked() {
+                                    confirm_remove = Some(status.component);
+                                }
                             } else {
+                                ui.badge("Not installed").warning();
+                                if ui
+                                    .button("Install")
+                                    .small()
+                                    .primary()
+                                    .disabled(busy)
+                                    .clicked()
+                                {
+                                    install = Some(status.component);
+                                }
+                            }
+                        });
+                    if let Some(error) = &status.error {
+                        ui.alert(error).danger();
+                    }
+                }
+            });
+        });
+
+        section_label(ui, "Wine prefixes");
+        ui.card().children(|ui| {
+            ui.column().w_fill().children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(ROW_GAP)
+                    .py(ROW_PADDING_Y)
+                    .children(|ui| {
+                        ui.column().gap(2).w_fill().children(|ui| {
+                            ui.text("Default prefix").font_semibold();
+                            ui.text(default_wine.directory.display())
+                                .text_sm()
+                                .mono()
+                                .muted()
+                                .truncate();
+                        });
+                        if default_wine.ready {
+                            ui.badge("Ready").success();
+                        } else {
+                            ui.badge("Not ready").warning();
+                        }
+                        if ui
+                            .button(if default_wine.ready {
                                 "Repair"
+                            } else {
+                                "Create"
                             })
                             .small()
                             .outline()
                             .disabled(busy)
                             .clicked()
                         {
-                            update = Some(status.component);
+                            prepare_default = true;
                         }
                         if ui
-                            .button("Remove")
+                            .button("Winecfg")
                             .small()
-                            .ghost()
-                            .danger()
-                            .disabled(busy)
+                            .outline()
+                            .disabled(busy || !default_wine.ready)
                             .clicked()
                         {
-                            confirm_remove = Some(status.component);
+                            winecfg = Some(None);
                         }
-                    } else {
-                        ui.badge("Not installed").warning();
                         if ui
-                            .button("Install")
+                            .button("Run program…")
+                            .small()
+                            .outline()
+                            .disabled(busy || !default_wine.ready)
+                            .clicked()
+                        {
+                            run_program = Some(None);
+                        }
+                    });
+                for prefix in &prefixes {
+                    ui.separator();
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(ROW_GAP)
+                        .py(ROW_PADDING_Y)
+                        .children(|ui| {
+                            ui.column().gap(2).w_fill().children(|ui| {
+                                ui.text(&prefix.id).font_semibold();
+                                ui.text(prefix.directory.display())
+                                    .text_sm()
+                                    .mono()
+                                    .muted()
+                                    .truncate();
+                            });
+                            if prefix.ready {
+                                ui.badge("Ready").success();
+                            } else {
+                                ui.badge("Not ready").warning();
+                            }
+                            if ui
+                                .button("Repair")
+                                .small()
+                                .outline()
+                                .disabled(busy)
+                                .clicked()
+                            {
+                                prepare = Some(prefix.id.clone());
+                            }
+                            if ui
+                                .button("Winecfg")
+                                .small()
+                                .outline()
+                                .disabled(busy || !prefix.ready)
+                                .clicked()
+                            {
+                                winecfg = Some(Some(prefix.id.clone()));
+                            }
+                            if ui
+                                .button("Run program…")
+                                .small()
+                                .outline()
+                                .disabled(busy || !prefix.ready)
+                                .clicked()
+                            {
+                                run_program = Some(Some(prefix.id.clone()));
+                            }
+                            if ui.button("Delete").small().ghost().disabled(busy).clicked() {
+                                delete_prefix = Some(prefix.id.clone());
+                            }
+                        });
+                }
+                ui.separator();
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(ROW_GAP)
+                    .py(ROW_PADDING_Y)
+                    .children(|ui| {
+                        ui.text("New prefix").w_fill();
+                        ui.text_input(&mut app.new_prefix)
+                            .placeholder("lowercase-name")
+                            .w(240);
+                        if ui
+                            .button("Create")
                             .small()
                             .primary()
-                            .disabled(busy)
+                            .disabled(busy || app.new_prefix.trim().is_empty())
                             .clicked()
                         {
-                            install = Some(status.component);
+                            create_prefix = true;
                         }
-                    }
-                });
-                if let Some(error) = &status.error {
+                    });
+                if let Some(error) = &app.new_prefix_error {
                     ui.alert(error).danger();
                 }
             });
-        }
-
-        ui.heading("Wine prefixes");
-        ui.card().children(|ui| {
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.column().gap(2).w_fill().children(|ui| {
-                    ui.text("Default prefix").font_semibold();
-                    ui.text(default_wine.directory.display())
-                        .text_sm()
-                        .mono()
-                        .muted()
-                        .truncate();
-                });
-                if default_wine.ready {
-                    ui.badge("Ready").success();
-                } else {
-                    ui.badge("Not ready").warning();
-                }
-                if ui
-                    .button(if default_wine.ready {
-                        "Repair"
-                    } else {
-                        "Create"
-                    })
-                    .small()
-                    .outline()
-                    .disabled(busy)
-                    .clicked()
-                {
-                    prepare_default = true;
-                }
-                if ui
-                    .button("Winecfg")
-                    .small()
-                    .outline()
-                    .disabled(busy || !default_wine.ready)
-                    .clicked()
-                {
-                    winecfg = Some(None);
-                }
-                if ui
-                    .button("Run program…")
-                    .small()
-                    .outline()
-                    .disabled(busy || !default_wine.ready)
-                    .clicked()
-                {
-                    run_program = Some(None);
-                }
-            });
-        });
-        for prefix in &prefixes {
-            ui.card().children(|ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.column().gap(2).w_fill().children(|ui| {
-                        ui.text(&prefix.id).font_semibold();
-                        ui.text(prefix.directory.display())
-                            .text_sm()
-                            .mono()
-                            .muted()
-                            .truncate();
-                    });
-                    if prefix.ready {
-                        ui.badge("Ready").success();
-                    } else {
-                        ui.badge("Not ready").warning();
-                    }
-                    if ui
-                        .button("Repair")
-                        .small()
-                        .outline()
-                        .disabled(busy)
-                        .clicked()
-                    {
-                        prepare = Some(prefix.id.clone());
-                    }
-                    if ui
-                        .button("Winecfg")
-                        .small()
-                        .outline()
-                        .disabled(busy || !prefix.ready)
-                        .clicked()
-                    {
-                        winecfg = Some(Some(prefix.id.clone()));
-                    }
-                    if ui
-                        .button("Run program…")
-                        .small()
-                        .outline()
-                        .disabled(busy || !prefix.ready)
-                        .clicked()
-                    {
-                        run_program = Some(Some(prefix.id.clone()));
-                    }
-                    if ui
-                        .button("Delete")
-                        .small()
-                        .ghost()
-                        .danger()
-                        .disabled(busy)
-                        .clicked()
-                    {
-                        delete_prefix = Some(prefix.id.clone());
-                    }
-                });
-            });
-        }
-        ui.card().children(|ui| {
-            ui.text("New Wine prefix").font_semibold();
-            ui.row().w_fill().gap(6).children(|ui| {
-                ui.text_input(&mut app.new_prefix)
-                    .placeholder("lowercase-name")
-                    .w_fill();
-                if ui
-                    .button("Create")
-                    .small()
-                    .primary()
-                    .disabled(busy || app.new_prefix.trim().is_empty())
-                    .clicked()
-                {
-                    create_prefix = true;
-                }
-            });
-            if let Some(error) = &app.new_prefix_error {
-                ui.alert(error).danger();
-            }
         });
     });
 
@@ -333,35 +363,48 @@ fn python(app: &mut GameManager, ui: &mut Ui<'_>) {
     let python = snapshot.python.clone();
     let busy = app.busy.is_some();
     let mut install = false;
-    ui.card().children(|ui| {
-        ui.row().w_fill().items_center().gap(8).children(|ui| {
-            ui.column().gap(2).w_fill().children(|ui| {
-                ui.text("Managed Python").font_semibold();
-                ui.text(format!(
-                    "Python {} · uv {}",
-                    python.version, python.uv_version
-                ))
-                .text_sm()
-                .muted();
-            });
-            if python.ready {
-                ui.badge("Ready").success();
-            } else {
-                ui.badge("Not installed").warning();
-            }
-            if ui
-                .button(if python.ready {
-                    "Installed"
-                } else {
-                    "Install Python"
-                })
-                .small()
-                .primary()
-                .disabled(busy || python.ready)
-                .clicked()
-            {
-                install = true;
-            }
+    ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
+        page_header(
+            ui,
+            "Python",
+            "Managed interpreter and virtual environment used by Python games.",
+        );
+        section_label(ui, "Runtime");
+        ui.card().children(|ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(ROW_GAP)
+                .children(|ui| {
+                    ui.column().gap(2).w_fill().children(|ui| {
+                        ui.text("Managed Python").font_semibold();
+                        ui.text(format!(
+                            "Python {} · uv {}",
+                            python.version, python.uv_version
+                        ))
+                        .text_sm()
+                        .muted();
+                        ui.text(python.directory.display())
+                            .text_sm()
+                            .mono()
+                            .muted()
+                            .truncate();
+                    });
+                    if python.ready {
+                        ui.badge("Ready").success();
+                    } else {
+                        ui.badge("Not installed").warning();
+                        if ui
+                            .button("Install Python")
+                            .small()
+                            .primary()
+                            .disabled(busy)
+                            .clicked()
+                        {
+                            install = true;
+                        }
+                    }
+                });
         });
     });
     if install {
@@ -392,62 +435,88 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut reload = false;
     let mut delete = None;
 
-    ui.column().w_fill().gap(12).children(|ui| {
-        ui.heading("Profiles");
-        if let Some(error) = error {
+    ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
+        page_header(
+            ui,
+            "Profiles",
+            "Per-game saves and configuration directories kept after removal.",
+        );
+        ui.row().w_fill().items_center().children(|ui| {
+            section_label(ui, "Stored profiles");
+            ui.spacer();
+            if ui.button("Reload").small().ghost().disabled(busy).clicked() {
+                reload = true;
+            }
+        });
+        if let Some(error) = &error {
             ui.alert(error).danger();
         }
-        if ui
-            .button("Reload profiles")
-            .small()
-            .outline()
-            .disabled(busy)
-            .clicked()
-        {
-            reload = true;
-        }
         let Some(profiles) = profiles else {
-            ui.text("Reading profiles…").muted();
+            ui.card().children(|ui| {
+                ui.text("Reading profiles…").text_sm().muted();
+            });
             return;
         };
         if profiles.is_empty() {
-            ui.text("No profiles yet.").muted();
+            ui.card().children(|ui| {
+                ui.text("No profiles yet.").text_sm().muted();
+            });
             return;
         }
         let mut rows = profiles.iter().enumerate().collect::<Vec<_>>();
         rows.sort_by_key(|(_, profile)| profile.id);
-        for (_, profile) in rows {
-            let title = profile
-                .game_title
-                .clone()
-                .unwrap_or_else(|| format!("Profile {}", profile.id));
-            ui.card().children(|ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.text(title).font_semibold().w_fill();
-                    if profile.game_title.is_some() {
-                        ui.badge("Linked");
-                    } else {
-                        ui.badge("Unlinked");
+        ui.card().children(|ui| {
+            ui.column().w_fill().children(|ui| {
+                for (index, (_, profile)) in rows.iter().enumerate() {
+                    if index > 0 {
+                        ui.separator();
                     }
-                    if profile.exists {
-                        ui.text(format_size(profile.bytes)).muted();
-                    } else {
-                        ui.badge("Folder unavailable").danger();
-                    }
-                    if profile.game_title.is_none()
-                        && profile.exists
-                        && ui
-                            .button("Delete")
-                            .small()
-                            .danger()
-                            .disabled(busy)
-                            .clicked()
-                    {
-                        delete = Some(profile.id);
-                    }
-                });
+                    let title = profile
+                        .game_title
+                        .clone()
+                        .unwrap_or_else(|| format!("Profile {}", profile.id));
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(ROW_GAP)
+                        .py(ROW_PADDING_Y)
+                        .children(|ui| {
+                            ui.column().gap(2).w_fill().children(|ui| {
+                                ui.text(title).font_semibold();
+                                ui.text(profile.directory.display())
+                                    .text_sm()
+                                    .mono()
+                                    .muted()
+                                    .truncate();
+                            });
+                            if profile.game_title.is_some() {
+                                ui.badge("Linked");
+                            } else {
+                                ui.badge("Unlinked");
+                            }
+                            if profile.exists {
+                                ui.text(format_size(profile.bytes)).text_sm().muted();
+                            } else {
+                                ui.badge("Folder unavailable").danger();
+                            }
+                            if profile.game_title.is_none()
+                                && profile.exists
+                                && ui
+                                    .button("Delete")
+                                    .small()
+                                    .ghost()
+                                    .icon(IconName::Trash)
+                                    .icon_only()
+                                    .tooltip("Delete profile")
+                                    .disabled(busy)
+                                    .clicked()
+                            {
+                                delete = Some(profile.id);
+                            }
+                        });
+                }
             });
-        }
+        });
     });
 
     if reload {
@@ -494,31 +563,62 @@ fn maintenance(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut open_log = false;
     let mut clear_log = false;
 
-    ui.column().w_fill().gap(12).children(|ui| {
-        ui.heading("Maintenance");
+    ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
+        page_header(
+            ui,
+            "Maintenance",
+            "Data locations, the diagnostic log, and cleanup actions.",
+        );
+
+        section_label(ui, "Storage");
         ui.card().children(|ui| {
-            ui.text("Data directory").font_semibold();
-            ui.text(data_root.display()).mono().truncate();
-            if ui.button("Open data folder").small().outline().clicked() {
-                open_data = true;
-            }
-            ui.separator();
-            ui.text("Diagnostic log").font_semibold();
-            ui.text(log_path.display()).mono().truncate();
-            ui.row().w_fill().gap(6).children(|ui| {
-                if ui.button("Open log").small().outline().clicked() {
-                    open_log = true;
-                }
-                if ui
-                    .button("Clear log")
-                    .small()
-                    .outline()
-                    .disabled(busy)
-                    .clicked()
-                {
-                    clear_log = true;
-                }
-            });
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(ROW_GAP)
+                .children(|ui| {
+                    ui.column().gap(2).w_fill().children(|ui| {
+                        ui.text("Data directory").font_semibold();
+                        ui.text(data_root.display())
+                            .text_sm()
+                            .mono()
+                            .muted()
+                            .truncate();
+                    });
+                    if ui.button("Open data folder").small().outline().clicked() {
+                        open_data = true;
+                    }
+                });
+        });
+
+        section_label(ui, "Diagnostics");
+        ui.card().children(|ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(ROW_GAP)
+                .children(|ui| {
+                    ui.column().gap(2).w_fill().children(|ui| {
+                        ui.text("Diagnostic log").font_semibold();
+                        ui.text(log_path.display())
+                            .text_sm()
+                            .mono()
+                            .muted()
+                            .truncate();
+                    });
+                    if ui.button("Open log").small().outline().clicked() {
+                        open_log = true;
+                    }
+                    if ui
+                        .button("Clear log")
+                        .small()
+                        .outline()
+                        .disabled(busy)
+                        .clicked()
+                    {
+                        clear_log = true;
+                    }
+                });
         });
     });
 
@@ -542,92 +642,118 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
         return;
     };
     let busy = app.busy.is_some();
+    let effective_chrome = app.custom_title_bar;
     let mut next = preferences;
     let mut changed = false;
 
-    ui.column().w_fill().gap(12).children(|ui| {
+    ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
+        page_header(
+            ui,
+            "Settings",
+            "Preferences for launching, scanning, and the application window.",
+        );
+
+        section_label(ui, "Launch");
         ui.card().children(|ui| {
-            ui.text("Launch").font_semibold();
-            if ui
-                .switch(&mut next.record_logs, "Record launch output")
-                .disabled(busy)
-                .changed()
-            {
-                changed = true;
-            }
-            ui.text("Writes runner output and launch diagnostics to the game's profile.")
-                .text_sm()
-                .muted();
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.text("Log level").w_fill();
+            ui.column().w_fill().children(|ui| {
+                setting_row(
+                    ui,
+                    "Record launch output",
+                    Some("Writes runner output and launch diagnostics to the game's profile."),
+                    |ui| {
+                        if ui
+                            .switch(&mut next.record_logs, "")
+                            .aria_label("Record launch output")
+                            .disabled(busy)
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    },
+                );
+                ui.separator();
+                setting_row(
+                    ui,
+                    "Log level",
+                    Some("Verbosity of the application's diagnostic log."),
+                    |ui| {
+                        if ui
+                            .select(&mut next.log_level, &LEVELS)
+                            .aria_label("Log level")
+                            .w(160)
+                            .disabled(busy)
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    },
+                );
+            });
+        });
+
+        section_label(ui, "Scanning");
+        ui.card().children(|ui| {
+            setting_row(
+                ui,
+                "Default depth",
+                Some("New scans start at this folder depth; the scan dialog can override it."),
+                |ui| {
+                    ui.row().items_center().gap(CONTROL_GAP).children(|ui| {
+                        if ui
+                            .button("−")
+                            .small()
+                            .outline()
+                            .disabled(next.scan.depth == 0 || busy)
+                            .clicked()
+                        {
+                            next.scan.depth = next.scan.depth.saturating_sub(1);
+                            changed = true;
+                        }
+                        ui.text(next.scan.depth)
+                            .mono()
+                            .w(24)
+                            .text_align(cpui::Align::Center);
+                        if ui
+                            .button("+")
+                            .small()
+                            .outline()
+                            .disabled(next.scan.depth >= MAX_DEPTH || busy)
+                            .clicked()
+                        {
+                            next.scan.depth += 1;
+                            changed = true;
+                        }
+                    });
+                },
+            );
+        });
+
+        section_label(ui, "Window");
+        ui.card().children(|ui| {
+            let description = if next.custom_title_bar == effective_chrome {
+                "The title bar and window buttons are drawn by the application."
+            } else {
+                "Restart GameManager to apply the new title bar."
+            };
+            setting_row(ui, "Title bar", Some(description), |ui| {
+                if next.custom_title_bar != effective_chrome {
+                    ui.badge("Restart to apply").warning();
+                } else {
+                    ui.badge(if effective_chrome {
+                        "App-drawn"
+                    } else {
+                        "System"
+                    });
+                }
                 if ui
-                    .select(&mut next.log_level, &LEVELS)
-                    .w(160)
+                    .switch(&mut next.custom_title_bar, "")
+                    .aria_label("Draw the title bar")
                     .disabled(busy)
                     .changed()
                 {
                     changed = true;
                 }
             });
-        });
-
-        ui.card().children(|ui| {
-            ui.text("Scanning").font_semibold();
-            ui.row().w_fill().items_center().gap(6).children(|ui| {
-                ui.text("Default depth").w_fill();
-                if ui
-                    .button("−")
-                    .small()
-                    .outline()
-                    .disabled(next.scan.depth == 0 || busy)
-                    .clicked()
-                {
-                    next.scan.depth = next.scan.depth.saturating_sub(1);
-                    changed = true;
-                }
-                ui.text(next.scan.depth).mono();
-                if ui
-                    .button("+")
-                    .small()
-                    .outline()
-                    .disabled(next.scan.depth >= MAX_DEPTH || busy)
-                    .clicked()
-                {
-                    next.scan.depth += 1;
-                    changed = true;
-                }
-            });
-            ui.text("New scans start at this folder depth; the scan dialog can override it.")
-                .text_sm()
-                .muted();
-        });
-
-        ui.card().children(|ui| {
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.text("Window").font_semibold().w_fill();
-                if next.custom_title_bar != app.custom_title_bar {
-                    ui.badge("Restart to apply").warning();
-                } else {
-                    ui.badge(if app.custom_title_bar {
-                        "App-drawn"
-                    } else {
-                        "System"
-                    });
-                }
-            });
-            if ui
-                .switch(
-                    &mut next.custom_title_bar,
-                    "Draw the title bar and window buttons",
-                )
-                .disabled(busy)
-                .changed()
-            {
-                changed = true;
-            }
-            ui.text("Takes effect after restarting GameManager.")
-                .text_sm()
-                .muted();
         });
     });
 

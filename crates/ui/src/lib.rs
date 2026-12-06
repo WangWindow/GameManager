@@ -9,6 +9,7 @@
 
 mod app;
 mod chrome;
+mod design;
 mod dialogs;
 mod editor;
 mod jobs;

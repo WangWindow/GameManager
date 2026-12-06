@@ -231,8 +231,11 @@ change persisted targets, runtime locations, or Wine prefixes.
 The desktop is a CPUI app. It draws its own title bar and window controls by
 default; **Manage > Settings** can switch to the system decorations, which
 takes effect after a restart. CPUI's default light/dark themes follow the
-system appearance:
+system appearance. Spacing and component structure follow
+[`ui-design.md`](ui-design.md):
 
+- one 40px top bar that doubles as the title bar, a 40px search/tab row, and a
+  26px status bar;
 - library page with Refresh, Add game, Scan, search, sort, a virtualized card
   grid, and a status bar;
 - launch results distinguish a running process, a wrapper handoff, an early
@@ -244,16 +247,17 @@ system appearance:
   and exclusion expressions, then imports selected candidates;
 - Management pages cover shared components, Wine prefixes (create, repair,
   Winecfg, run a program, delete), managed Python, profiles, maintenance
-  paths/log actions, and general preferences;
+  paths/log actions, and general preferences. Each page has the same header,
+  section labels, and grouped-card rows;
 - library cards show covers decoded and cropped on a worker thread; the card
   grid is virtualized by rows. Each card offers Play or Set up, Edit, Remove,
   and Log, with Setup needed marked on the card.
 - the application-drawn title bar has drag, minimize, maximize/restore, and
   close controls; system decorations remain available as a preference.
   CPUI's default themes are used and there is no project-owned widget crate.
-  The header switcher and artwork-card library follow the Bottles layout, and
-  the title bar follows winc's app-drawn chrome, reimplemented with CPUI widgets
-  rather than copied from either project.
+  The artwork-card library follows the Bottles layout. Spacing, grouped rows
+  and the app-drawn chrome follow the winc study in [`ui-design.md`](ui-design.md),
+  reimplemented with CPUI widgets rather than copied from either project.
 
 Application contract tests live in `crates/app/tests/{library,scan,service}.rs`.
 Runner and component contract tests live in `crates/plugin/tests/`. Tests that

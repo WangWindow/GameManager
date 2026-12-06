@@ -52,4 +52,4 @@ card open it.
 Upgrading from 0.10.x? Reimport your games with **Add** or **Scan**. Old data is
 not migrated or deleted. Keep it until you have transferred and verified your saves.
 
-[Architecture](docs/architecture.md) · [MIT License](LICENSE)
+[Architecture](docs/architecture.md) · [UI design](docs/ui-design.md) · [MIT License](LICENSE)
