@@ -30,7 +30,9 @@ file schema or integrating with an installed Bottles instance.
   checks game references under the library lock. The plugin rejects symlinks,
   scans readable process environments for `WINEPREFIX` or
   `STEAM_COMPAT_DATA_PATH`, and refuses a detected running process. The
-  default prefix cannot be deleted, and games are never reassigned.
+  default prefix cannot be deleted, and games are never reassigned. The prefix
+  is renamed to a tombstone while the locks are held, then deleted after they
+  are released so a large `drive_c` does not block snapshots or the CLI.
 
 A process started outside GameManager, a wrapper that clears its environment,
 or an unreadable non-dumpable process can still be missed. The UI confirmation

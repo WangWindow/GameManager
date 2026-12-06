@@ -516,3 +516,37 @@ fn summary(
         wine_prefix: game.wine_prefix,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::profile_use::ProfileUse;
+
+    #[test]
+    fn wine_prefix_removal_waits_for_the_profile_use_fence() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("data");
+        let prefix = root.join("wine-prefixes/adventure");
+        std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+        std::fs::write(prefix.join("system.reg"), "prefix").unwrap();
+        let service = std::sync::Arc::new(Service::new(root.clone()));
+        let fence = ProfileUse::lock(&root).unwrap();
+
+        let worker = {
+            let service = service.clone();
+            std::thread::spawn(move || {
+                service.dispatch(Message::RemoveWinePrefix {
+                    id: "adventure".into(),
+                })
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!worker.is_finished());
+        assert!(prefix.exists());
+
+        drop(fence);
+        let result = worker.join().unwrap().unwrap();
+        assert!(matches!(result, Event::WinePrefixRemoved { id } if id == "adventure"));
+        assert!(!prefix.exists());
+    }
+}
