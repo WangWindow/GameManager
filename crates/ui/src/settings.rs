@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use cpui::{FileDialog, Ui};
+use cpui::{FileDialog, FileDialogOutcome, Ui};
 
 use gamemanager_api::{Level, MAX_DEPTH, Message};
 
@@ -41,7 +41,7 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
     let busy = app.busy.is_some();
     let mut install = None;
     let mut update = None;
-    let mut remove = None;
+    let mut confirm_remove = None;
     let mut prepare_default = false;
     let mut prepare = None;
     let mut delete_prefix = None;
@@ -49,18 +49,27 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut winecfg = None;
     let mut run_program = None;
 
-    if let Some(prefix) = app.wine_tool_prefix.take()
-        && let Some(paths) = ui.file_dialog_result("wine-program")
-        && let Some(program) = paths.first()
-    {
-        app.dispatch_message(
-            Message::RunWineTool {
-                id: prefix,
-                program: Some(program.clone()),
-            },
-            MessageJob::WineTool,
-            "Starting Wine tool…",
-        );
+    if app.wine_tool_prefix.is_some() {
+        match ui.file_dialog_outcome("wine-program") {
+            Some(FileDialogOutcome::Chosen(paths)) => {
+                let prefix = app.wine_tool_prefix.take();
+                if let Some(program) = paths.first() {
+                    app.dispatch_message(
+                        Message::RunWineTool {
+                            id: prefix.flatten(),
+                            program: Some(program.clone()),
+                        },
+                        MessageJob::WineTool,
+                        "Starting Wine tool…",
+                    );
+                }
+            }
+            Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) => {
+                app.wine_tool_prefix = None;
+            }
+            Some(_) => app.wine_tool_prefix = None,
+            None => {}
+        }
     }
 
     ui.column().w_fill().gap(12).children(|ui| {
@@ -101,7 +110,7 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                             .disabled(busy)
                             .clicked()
                         {
-                            remove = Some(status.component);
+                            confirm_remove = Some(status.component);
                         }
                     } else if ui
                         .button("Install")
@@ -137,6 +146,24 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                     .clicked()
                 {
                     prepare_default = true;
+                }
+                if ui
+                    .button("Winecfg")
+                    .small()
+                    .outline()
+                    .disabled(busy || !default_wine.ready)
+                    .clicked()
+                {
+                    winecfg = Some(None);
+                }
+                if ui
+                    .button("Run program…")
+                    .small()
+                    .outline()
+                    .disabled(busy || !default_wine.ready)
+                    .clicked()
+                {
+                    run_program = Some(None);
                 }
             });
         });
@@ -231,15 +258,9 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
             "Updating component…",
         );
     }
-    if let Some(component) = remove {
-        app.dispatch_message(
-            Message::Component {
-                component,
-                action: gamemanager_api::ComponentAction::Remove,
-            },
-            MessageJob::Component,
-            "Removing component…",
-        );
+    if let Some(component) = confirm_remove {
+        app.remove_component = Some(component);
+        ui.open_dialog("remove-component");
     }
     if prepare_default {
         app.dispatch_message(
@@ -510,7 +531,11 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
         {
             changed = true;
         }
-        if ui.select(&mut next.log_level, &LEVELS).changed() {
+        if ui
+            .select(&mut next.log_level, &LEVELS)
+            .disabled(app.busy.is_some())
+            .changed()
+        {
             changed = true;
         }
         ui.row().w_fill().items_center().gap(6).children(|ui| {

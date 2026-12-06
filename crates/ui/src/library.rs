@@ -67,14 +67,24 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                             if let Some(&game_index) = indices.get(index) {
                                 let game = &snapshot.games[game_index];
                                 ui.key(game.id, |ui| {
-                                    card(ui, game, theme, busy, covers.get(&game.id), |action| {
-                                        match action {
+                                    card(
+                                        ui,
+                                        game,
+                                        theme,
+                                        busy,
+                                        covers
+                                            .get(&game.id)
+                                            .filter(|(path, _)| {
+                                                game.cover_image.as_deref() == Some(path.as_path())
+                                            })
+                                            .map(|(_, bitmap)| bitmap),
+                                        |action| match action {
                                             Action::Play => play = Some(game.id),
                                             Action::Edit => edit = Some(game.id),
                                             Action::Remove => remove = Some(game.id),
                                             Action::Log => log = Some(game.id),
-                                        }
-                                    });
+                                        },
+                                    );
                                 });
                             } else if index == indices.len() {
                                 ui.card().w(CARD_WIDTH).h(CARD_HEIGHT).children(|ui| {

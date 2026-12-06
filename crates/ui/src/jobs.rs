@@ -46,7 +46,7 @@ pub(crate) enum Job {
         runner: RunnerKind,
         result: Result<LaunchExit, ApiError>,
     },
-    Cover(u64, Option<Bitmap>),
+    Cover(u64, std::path::PathBuf, Option<Bitmap>),
 }
 
 /// Reads the library and runtime state off the UI thread.
@@ -140,7 +140,7 @@ pub(crate) fn load_cover(id: u64, path: std::path::PathBuf, tx: Sender<Job>, wak
                 .to_rgba8();
             Bitmap::from_rgba(220, 124, resized.into_raw())
         });
-        let _ = tx.send(Job::Cover(id, bitmap));
+        let _ = tx.send(Job::Cover(id, path, bitmap));
         waker.wake();
     });
 }
@@ -159,7 +159,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         load_cover(7, path, tx, Waker::new(|| {}));
         let job = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        let Job::Cover(id, Some(bitmap)) = job else {
+        let Job::Cover(id, _, Some(bitmap)) = job else {
             panic!("decoded cover expected");
         };
         assert_eq!(id, 7);

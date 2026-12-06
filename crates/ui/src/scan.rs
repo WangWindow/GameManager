@@ -265,3 +265,40 @@ const RUNNERS: [(RunnerKind, &str); 3] = [
     (RunnerKind::Nwjs, "NW.js"),
     (RunnerKind::Umu, "UMU"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(duplicate: bool) -> ScanCandidate {
+        ScanCandidate {
+            title: "Example".into(),
+            root: "/games/Example".into(),
+            entries: vec![],
+            duplicate,
+        }
+    }
+
+    #[test]
+    fn scan_options_reject_invalid_rules_and_bound_depth() {
+        let mut scan = ScanState::new(ScanOptions::default());
+        scan.exclusions = "[".into();
+        assert!(scan.options().is_err());
+        scan.exclusions = String::new();
+        scan.depth = MAX_DEPTH + 1;
+        assert!(scan.options().is_err());
+        scan.depth = 2;
+        assert!(scan.options().is_ok());
+    }
+
+    #[test]
+    fn selections_skip_duplicates_and_unselected_rows() {
+        let mut scan = ScanState::new(ScanOptions::default());
+        scan.candidates = vec![candidate(false), candidate(true), candidate(false)];
+        scan.selected = vec![true, true, false];
+        scan.entry = vec![0, 0, 0];
+        assert_eq!(scan.selected_count(), 1);
+        assert_eq!(scan.selections().len(), 1);
+        assert_eq!(scan.selections()[0].candidate.title, "Example");
+    }
+}

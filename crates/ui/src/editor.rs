@@ -137,6 +137,16 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
 
     let busy = app.busy.is_some();
     let is_new = form.id.is_none();
+    let mut prefix_options: Vec<(String, String)> = vec![(String::new(), "Default".into())];
+    if let Some(snapshot) = app.snapshot.as_ref() {
+        for prefix in &snapshot.wine_list {
+            prefix_options.push((prefix.id.clone(), prefix.id.clone()));
+        }
+    }
+    let mut selected_prefix = form.wine_prefix.clone().unwrap_or_default();
+    if !selected_prefix.is_empty() && !prefix_options.iter().any(|(id, _)| id == &selected_prefix) {
+        prefix_options.push((selected_prefix.clone(), selected_prefix.clone()));
+    }
     let mut cancel = false;
     let mut save = false;
     let mut pick = None;
@@ -217,6 +227,17 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             form.runner_changed = true;
                         }
                     });
+                    if form.runner == RunnerKind::Umu {
+                        ui.field("Wine prefix")
+                            .description(
+                                "The default prefix is used when no named prefix is chosen.",
+                            )
+                            .children(|ui| {
+                                ui.select(&mut selected_prefix, &prefix_options)
+                                    .w_fill()
+                                    .disabled(busy);
+                            });
+                    }
                     if form.runner == RunnerKind::External {
                         ui.field("External command")
                             .description("Bare names resolve through PATH.")
@@ -253,6 +274,8 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
             });
         });
 
+    form.wine_prefix =
+        (form.runner == RunnerKind::Umu && !selected_prefix.is_empty()).then_some(selected_prefix);
     if let Some(pick) = pick {
         app.file_pick = Some(pick);
         ui.show_file_dialog("pick", dialog_for(pick));

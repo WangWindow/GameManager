@@ -84,6 +84,38 @@ pub(crate) fn feedback_card(app: &mut GameManager, ui: &mut Ui<'_>) {
     }
 }
 
+pub(crate) fn remove_component_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
+    let Some(component) = app.remove_component else {
+        return;
+    };
+    if !ui.is_dialog_open("remove-component") {
+        ui.open_dialog("remove-component");
+    }
+    let confirmed = ui
+        .alert_dialog("remove-component", format!("Remove {}?", component.label()))
+        .description(
+            "Shared runtime files are removed. Games, profiles, saves, and Wine prefixes stay. \
+             Close games that use this component first.",
+        )
+        .confirm("Remove component")
+        .danger()
+        .confirmed();
+    if confirmed {
+        if app.dispatch_message(
+            Message::Component {
+                component,
+                action: gamemanager_api::ComponentAction::Remove,
+            },
+            MessageJob::Component,
+            "Removing component…",
+        ) {
+            app.remove_component = None;
+        }
+    } else if !ui.is_dialog_open("remove-component") {
+        app.remove_component = None;
+    }
+}
+
 pub(crate) fn remove_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
     let Some(id) = app.remove_id else {
         return;

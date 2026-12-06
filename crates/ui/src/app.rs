@@ -68,6 +68,7 @@ pub(crate) struct GameManager {
     pub(crate) manage: ManageTab,
     pub(crate) search: String,
     pub(crate) sort: LibrarySort,
+    pub(crate) sort_loaded: bool,
     pub(crate) busy: Option<String>,
     pub(crate) progress: Option<OperationProgress>,
     pub(crate) status: String,
@@ -81,13 +82,15 @@ pub(crate) struct GameManager {
     pub(crate) close_editor: bool,
     pub(crate) remove_id: Option<u64>,
     pub(crate) file_pick: Option<PathPick>,
-    pub(crate) covers: HashMap<u64, Bitmap>,
+    pub(crate) covers: HashMap<u64, (PathBuf, Bitmap)>,
     pub(crate) cover_pending: HashMap<u64, PathBuf>,
+    pub(crate) cover_active: usize,
     pub(crate) profiles: Option<Vec<ProfileSummary>>,
     pub(crate) profiles_loading: bool,
     pub(crate) profiles_error: Option<String>,
     pub(crate) remove_profile_id: Option<u64>,
     pub(crate) remove_wine_prefix: Option<String>,
+    pub(crate) remove_component: Option<gamemanager_api::Component>,
     pub(crate) wine_tool_prefix: Option<Option<String>>,
     pub(crate) new_prefix: String,
     pub(crate) new_prefix_error: Option<String>,
@@ -109,6 +112,7 @@ impl GameManager {
             manage: ManageTab::Components,
             search: String::new(),
             sort: LibrarySort::Title,
+            sort_loaded: false,
             busy: None,
             progress: None,
             status: String::new(),
@@ -123,11 +127,13 @@ impl GameManager {
             file_pick: None,
             covers: HashMap::new(),
             cover_pending: HashMap::new(),
+            cover_active: 0,
             profiles: None,
             profiles_loading: false,
             profiles_error: None,
             remove_profile_id: None,
             remove_wine_prefix: None,
+            remove_component: None,
             wine_tool_prefix: None,
             new_prefix: String::new(),
             new_prefix_error: None,
@@ -150,7 +156,14 @@ impl GameManager {
                 self.progress = None;
                 match result {
                     Ok(snapshot) => {
-                        self.sort = snapshot.preferences.sort;
+                        if !self.sort_loaded {
+                            self.sort = snapshot.preferences.sort;
+                            self.sort_loaded = true;
+                        }
+                        let ids: std::collections::HashSet<u64> =
+                            snapshot.games.iter().map(|game| game.id).collect();
+                        self.covers.retain(|id, _| ids.contains(id));
+                        self.cover_pending.retain(|id, _| ids.contains(id));
                         self.snapshot = Some(snapshot);
                         self.error = None;
                         self.schedule_covers();
@@ -163,11 +176,15 @@ impl GameManager {
                 self.progress = None;
                 self.handle_message(kind, result);
             }
-            Job::Cover(id, bitmap) => {
-                self.cover_pending.remove(&id);
-                if let Some(bitmap) = bitmap {
-                    self.covers.insert(id, bitmap);
+            Job::Cover(id, path, bitmap) => {
+                self.cover_active = self.cover_active.saturating_sub(1);
+                if self.cover_pending.get(&id) == Some(&path) {
+                    self.cover_pending.remove(&id);
                 }
+                if let Some(bitmap) = bitmap {
+                    self.covers.insert(id, (path, bitmap));
+                }
+                self.schedule_covers();
             }
             Job::Launched {
                 generation,
@@ -251,6 +268,7 @@ impl GameManager {
             }
             (MessageJob::Removed, Ok(Event::GameRemoved { .. })) => {
                 self.status = "Removed from library".into();
+                self.profiles = None;
                 self.load_snapshot();
             }
             (MessageJob::Cleared, Ok(Event::LogCleared)) => {
@@ -284,6 +302,13 @@ impl GameManager {
             | (MessageJob::WinePrefix, Ok(Event::WinePrefixPrepared(_))) => {
                 self.status = "Component updated".into();
                 self.load_snapshot();
+            }
+            (MessageJob::WinePrefix, Ok(Event::WinePrefixRemoved { id })) => {
+                self.status = format!("Deleted Wine prefix {id}");
+                self.load_snapshot();
+            }
+            (MessageJob::WineTool, Ok(Event::WineToolStarted)) => {
+                self.status = "Wine tool started; startup not confirmed".into();
             }
             (MessageJob::PathsImported, Ok(Event::PathsImported { added, .. })) => {
                 self.status = format!("Imported {added} games");
@@ -364,17 +389,23 @@ impl GameManager {
         jobs::load_snapshot(self.context.clone(), self.tx.clone(), waker);
     }
 
-    pub(crate) fn dispatch_message(&mut self, message: Message, job: MessageJob, label: &str) {
+    pub(crate) fn dispatch_message(
+        &mut self,
+        message: Message,
+        job: MessageJob,
+        label: &str,
+    ) -> bool {
         if self.busy.is_some() {
-            return;
+            return false;
         }
         let Some(waker) = self.waker.clone() else {
-            return;
+            return false;
         };
         self.busy = Some(label.into());
         self.progress = None;
         self.error = None;
         jobs::dispatch(self.context.clone(), self.tx.clone(), waker, message, job);
+        true
     }
 
     pub(crate) fn start_launch(&mut self, id: u64) {
@@ -486,8 +517,9 @@ impl GameManager {
     }
 
     pub(crate) fn remove_game(&mut self, id: u64) {
-        self.remove_id = None;
-        self.dispatch_message(Message::RemoveGame { id }, MessageJob::Removed, "Removing…");
+        if self.dispatch_message(Message::RemoveGame { id }, MessageJob::Removed, "Removing…") {
+            self.remove_id = None;
+        }
     }
 
     fn schedule_covers(&mut self) {
@@ -500,22 +532,35 @@ impl GameManager {
         let pending: Vec<(u64, PathBuf)> = snapshot
             .games
             .iter()
-            .filter(|game| {
-                !self.covers.contains_key(&game.id) && !self.cover_pending.contains_key(&game.id)
+            .filter_map(|game| {
+                let path = game.cover_image.clone()?;
+                if self
+                    .covers
+                    .get(&game.id)
+                    .is_some_and(|(current, _)| current == &path)
+                    || self.cover_pending.get(&game.id) == Some(&path)
+                {
+                    return None;
+                }
+                Some((game.id, path))
             })
-            .filter_map(|game| Some((game.id, game.cover_image.clone()?)))
             .collect();
         for (id, path) in pending {
+            if self.cover_active >= 4 {
+                break;
+            }
+            self.cover_active += 1;
             self.cover_pending.insert(id, path.clone());
             jobs::load_cover(id, path, self.tx.clone(), waker.clone());
         }
     }
 
-    fn header(&mut self, ui: &mut Ui<'_>) -> (bool, bool, bool) {
+    fn header(&mut self, ui: &mut Ui<'_>) -> (bool, bool, bool, bool) {
         let busy = self.busy.is_some();
         let mut add = false;
         let mut scan = false;
         let mut refresh = false;
+        let mut sort_changed = false;
         ui.row()
             .w_fill()
             .items_center()
@@ -565,9 +610,16 @@ impl GameManager {
                     .icon(IconName::Search)
                     .placeholder("Search games")
                     .w(260);
-                ui.select(&mut self.sort, &SORTS).w(140);
+                if ui
+                    .select(&mut self.sort, &SORTS)
+                    .w(140)
+                    .disabled(busy)
+                    .changed()
+                {
+                    sort_changed = true;
+                }
             });
-        (add, scan, refresh)
+        (add, scan, refresh, sort_changed)
     }
 
     fn status_bar(&mut self, ui: &mut Ui<'_>) {
@@ -601,7 +653,7 @@ impl GameManager {
     }
 
     fn shell(&mut self, ui: &mut Ui<'_>) {
-        let (add, scan, refresh) = self.header(ui);
+        let (add, scan, refresh, sort_changed) = self.header(ui);
         dialogs::feedback_card(self, ui);
         ui.column()
             .w_fill()
@@ -616,6 +668,20 @@ impl GameManager {
         }
         if scan {
             self.open_scan(ui);
+        }
+        if sort_changed
+            && let Some(preferences) = self
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.preferences.clone())
+        {
+            let mut preferences = preferences;
+            preferences.sort = self.sort;
+            self.dispatch_message(
+                Message::SavePreferences(preferences),
+                MessageJob::Preferences,
+                "Saving preferences…",
+            );
         }
         if refresh {
             self.load_snapshot();
@@ -660,6 +726,7 @@ impl App for GameManager {
         dialogs::remove_dialog(self, ui);
         dialogs::remove_profile_dialog(self, ui);
         dialogs::remove_wine_prefix_dialog(self, ui);
+        dialogs::remove_component_dialog(self, ui);
     }
 }
 
@@ -762,7 +829,10 @@ mod render_tests {
         app.snapshot = Some(snapshot());
         app.covers.insert(
             1,
-            Bitmap::from_rgba(220, 124, vec![0x33; 220 * 124 * 4]).unwrap(),
+            (
+                PathBuf::from("/games/Example/cover.png"),
+                Bitmap::from_rgba(220, 124, vec![0x33; 220 * 124 * 4]).unwrap(),
+            ),
         );
         let (target, _) = render(app);
         if let Ok(path) = std::env::var("CPUI_SNAPSHOT") {
@@ -861,5 +931,75 @@ mod page_render_tests {
         if let Ok(path) = std::env::var("CPUI_PROFILES_SNAPSHOT") {
             write_ppm(&target, &path);
         }
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    struct UnusedContext;
+
+    impl Context for UnusedContext {
+        fn dispatch(&self, _: Message) -> Result<Event, ApiError> {
+            Err(ApiError::new("unused"))
+        }
+
+        fn launch(
+            &self,
+            _: u64,
+            _: Option<gamemanager_api::LaunchExitCallback>,
+        ) -> Result<LaunchReport, gamemanager_api::LaunchError> {
+            Err(gamemanager_api::LaunchError::from(ApiError::new("unused")))
+        }
+    }
+
+    #[test]
+    fn an_exit_before_the_initial_report_is_replayed() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.launch_generation = 1;
+        app.handle(Job::LaunchExit {
+            generation: 1,
+            id: 7,
+            title: "Example".into(),
+            runner: RunnerKind::Native,
+            result: Ok(LaunchExit {
+                success: false,
+                status: "exit code 9".into(),
+            }),
+        });
+        assert!(app.launch_feedback.is_none());
+        app.handle(Job::Launched {
+            generation: 1,
+            id: 7,
+            title: "Example".into(),
+            runner: RunnerKind::Native,
+            result: Ok(LaunchReport {
+                title: "Example".into(),
+                outcome: gamemanager_api::LaunchOutcome::Started,
+                log: None,
+            }),
+        });
+        let feedback = app.launch_feedback.expect("stored exit is applied");
+        assert_eq!(feedback.game_id, 7);
+        assert!(feedback.message.contains("exit code 9"));
+    }
+
+    #[test]
+    fn an_exit_from_an_older_attempt_is_dropped() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.launch_generation = 2;
+        app.handle(Job::LaunchExit {
+            generation: 1,
+            id: 7,
+            title: "Old".into(),
+            runner: RunnerKind::Native,
+            result: Ok(LaunchExit {
+                success: false,
+                status: "exit code 9".into(),
+            }),
+        });
+        assert!(app.early_exits.is_empty());
+        assert!(app.launch_feedback.is_none());
     }
 }

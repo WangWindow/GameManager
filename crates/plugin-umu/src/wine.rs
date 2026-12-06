@@ -169,18 +169,20 @@ pub fn prepare_wine_prefix(root: &Path, id: Option<&str>) -> io::Result<()> {
     Ok(())
 }
 
-/// Permanently removes an unlinked, idle named prefix.
+/// Stages an unlinked, idle named prefix for removal.
 ///
 /// The caller must hold the component lock and the profile-use lock, and must
 /// have checked library references under the library lock. This function
 /// rechecks the managed path and refuses a prefix whose `WINEPREFIX` or
-/// `STEAM_COMPAT_DATA_PATH` is present in a readable process environment.
+/// `STEAM_COMPAT_DATA_PATH` is present in a readable process environment, then
+/// renames it to a tombstone in the managed parent. The caller releases the
+/// locks before [`finish_wine_prefix_removal`].
 ///
 /// # Errors
 ///
 /// Returns an error for the default prefix, an invalid or missing path, a
 /// symlink, a detected running process, or a filesystem failure.
-pub fn remove_wine_prefix(root: &Path, id: &str) -> io::Result<()> {
+pub fn stage_wine_prefix_removal(root: &Path, id: &str) -> io::Result<PathBuf> {
     validate_wine_prefix_id(id)?;
     let path = wine_prefix_path(root, Some(id))?;
     let parent = checked_prefixes_root(root)?;
@@ -196,7 +198,35 @@ pub fn remove_wine_prefix(root: &Path, id: &str) -> io::Result<()> {
             "Wine prefix is in use by a running process; close it and try again",
         ));
     }
-    fs::remove_dir_all(&path)
+    let tombstone = parent.join(format!(".gamemanager-removing-{id}"));
+    if fs::symlink_metadata(&tombstone).is_ok() {
+        return Err(invalid("a previous prefix removal is still unfinished"));
+    }
+    fs::rename(&path, &tombstone)?;
+    Ok(tombstone)
+}
+
+/// Deletes a staged prefix after the caller has released the locks.
+///
+/// # Errors
+///
+/// Returns a filesystem error if the tombstone cannot be removed.
+pub fn finish_wine_prefix_removal(tombstone: &Path) -> io::Result<()> {
+    fs::remove_dir_all(tombstone)
+}
+
+/// Removes an unlinked, idle named prefix in one call, holding no locks.
+///
+/// The service uses the staged form under its locks; this wrapper is for
+/// callers that already serialize access.
+///
+/// # Errors
+///
+/// Returns the same errors as [`stage_wine_prefix_removal`], or a filesystem
+/// error during removal.
+pub fn remove_wine_prefix(root: &Path, id: &str) -> io::Result<()> {
+    let tombstone = stage_wine_prefix_removal(root, id)?;
+    finish_wine_prefix_removal(&tombstone)
 }
 
 /// Whether a readable process environment selects this prefix.

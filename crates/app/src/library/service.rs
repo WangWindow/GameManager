@@ -301,11 +301,11 @@ impl Library {
     ///
     /// Returns an error if a game still references the prefix, or if the
     /// caller's removal callback fails. The library snapshot is not changed.
-    pub fn remove_wine_prefix(
+    pub fn remove_wine_prefix<T>(
         &self,
         id: &str,
-        remove: impl FnOnce() -> io::Result<()>,
-    ) -> io::Result<()> {
+        stage: impl FnOnce() -> io::Result<T>,
+    ) -> io::Result<T> {
         store::mutate(&self.paths, |snapshot| {
             if snapshot
                 .games
@@ -314,8 +314,8 @@ impl Library {
             {
                 return Err(invalid("Wine prefix is assigned to a game"));
             }
-            remove()?;
-            Ok(((), false))
+            let tombstone = stage()?;
+            Ok((tombstone, false))
         })
     }
 

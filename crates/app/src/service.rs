@@ -379,11 +379,15 @@ impl Context for Service {
                 self.prepare_wine_prefix(id)
             }
             Message::RemoveWinePrefix { id } => {
-                let _component =
-                    plugin::component_lock(&Paths::new(self.root().to_path_buf()).runtimes())?;
-                let _profile = crate::library::profile_use::ProfileUse::lock(self.root())?;
-                self.library
-                    .remove_wine_prefix(&id, || plugin::remove_wine_prefix(self.root(), &id))?;
+                let tombstone = {
+                    let _component =
+                        plugin::component_lock(&Paths::new(self.root().to_path_buf()).runtimes())?;
+                    let _profile = crate::library::profile_use::ProfileUse::lock(self.root())?;
+                    self.library.remove_wine_prefix(&id, || {
+                        plugin::stage_wine_prefix_removal(self.root(), &id)
+                    })?
+                };
+                plugin::finish_wine_prefix_removal(&tombstone)?;
                 logging::info!("removed Wine prefix {id}");
                 Ok(Event::WinePrefixRemoved { id })
             }
