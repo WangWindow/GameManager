@@ -6,7 +6,7 @@ use cpui::{FileDialog, FileDialogOutcome, Ui};
 
 use gamemanager_api::{Level, MAX_DEPTH, Message};
 
-use crate::app::{GameManager, MANAGE_TABS, ManageTab};
+use crate::app::{GameManager, ManageTab};
 use crate::jobs::MessageJob;
 
 const LEVELS: [(Level, &str); 5] = [
@@ -17,18 +17,19 @@ const LEVELS: [(Level, &str); 5] = [
     (Level::Trace, "Trace"),
 ];
 
-/// Shows the management view with its page tabs.
+/// Shows the selected management page; the page tabs live in the app header.
 pub(crate) fn manage(app: &mut GameManager, ui: &mut Ui<'_>) {
-    ui.column().w_fill().h_fill().p(16).gap(12).children(|ui| {
-        ui.tabs(&mut app.manage, &MANAGE_TABS).line();
-        match app.manage {
+    ui.column()
+        .w_fill()
+        .h_fill()
+        .p(16)
+        .children(|ui| match app.manage {
             ManageTab::Components => components(app, ui),
             ManageTab::Python => python(app, ui),
             ManageTab::Profiles => profiles(app, ui),
             ManageTab::Maintenance => maintenance(app, ui),
             ManageTab::Settings => settings(app, ui),
-        };
-    });
+        });
 }
 
 fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
@@ -79,16 +80,7 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
                     ui.text(status.component.label()).font_semibold().w_fill();
                     if let Some(version) = &status.version {
-                        ui.badge(format!("Installed · {version}"));
-                    } else {
-                        ui.badge("Not installed");
-                    }
-                });
-                if let Some(error) = &status.error {
-                    ui.alert(error).danger();
-                }
-                ui.row().w_fill().gap(6).children(|ui| {
-                    if status.version.is_some() {
+                        ui.badge(format!("Installed · {version}")).success();
                         if ui
                             .button(if status.component == gamemanager_api::Component::Nwjs {
                                 "Update"
@@ -112,27 +104,40 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                         {
                             confirm_remove = Some(status.component);
                         }
-                    } else if ui
-                        .button("Install")
-                        .small()
-                        .primary()
-                        .disabled(busy)
-                        .clicked()
-                    {
-                        install = Some(status.component);
+                    } else {
+                        ui.badge("Not installed").warning();
+                        if ui
+                            .button("Install")
+                            .small()
+                            .primary()
+                            .disabled(busy)
+                            .clicked()
+                        {
+                            install = Some(status.component);
+                        }
                     }
                 });
+                if let Some(error) = &status.error {
+                    ui.alert(error).danger();
+                }
             });
         }
 
         ui.heading("Wine prefixes");
         ui.card().children(|ui| {
             ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.text("Default prefix").font_semibold().w_fill();
+                ui.column().gap(2).w_fill().children(|ui| {
+                    ui.text("Default prefix").font_semibold();
+                    ui.text(default_wine.directory.display())
+                        .text_sm()
+                        .mono()
+                        .muted()
+                        .truncate();
+                });
                 if default_wine.ready {
-                    ui.badge("Ready");
+                    ui.badge("Ready").success();
                 } else {
-                    ui.badge("Not ready");
+                    ui.badge("Not ready").warning();
                 }
                 if ui
                     .button(if default_wine.ready {
@@ -169,16 +174,19 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
         });
         for prefix in &prefixes {
             ui.card().children(|ui| {
-                ui.text(&prefix.id).font_semibold();
-                ui.text(prefix.directory.display())
-                    .mono()
-                    .muted()
-                    .truncate();
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.column().gap(2).w_fill().children(|ui| {
+                        ui.text(&prefix.id).font_semibold();
+                        ui.text(prefix.directory.display())
+                            .text_sm()
+                            .mono()
+                            .muted()
+                            .truncate();
+                    });
                     if prefix.ready {
-                        ui.badge("Ready");
+                        ui.badge("Ready").success();
                     } else {
-                        ui.badge("Not ready");
+                        ui.badge("Not ready").warning();
                     }
                     if ui
                         .button("Repair")
@@ -326,26 +334,35 @@ fn python(app: &mut GameManager, ui: &mut Ui<'_>) {
     let busy = app.busy.is_some();
     let mut install = false;
     ui.card().children(|ui| {
-        ui.heading("Managed Python");
-        ui.text(format!(
-            "Python {} · uv {}",
-            python.version, python.uv_version
-        ))
-        .muted();
-        if python.ready {
-            ui.badge("Ready");
-        } else {
-            ui.badge("Not installed");
-        }
-        if ui
-            .button("Install Python")
-            .small()
-            .primary()
-            .disabled(busy || python.ready)
-            .clicked()
-        {
-            install = true;
-        }
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.column().gap(2).w_fill().children(|ui| {
+                ui.text("Managed Python").font_semibold();
+                ui.text(format!(
+                    "Python {} · uv {}",
+                    python.version, python.uv_version
+                ))
+                .text_sm()
+                .muted();
+            });
+            if python.ready {
+                ui.badge("Ready").success();
+            } else {
+                ui.badge("Not installed").warning();
+            }
+            if ui
+                .button(if python.ready {
+                    "Installed"
+                } else {
+                    "Install Python"
+                })
+                .small()
+                .primary()
+                .disabled(busy || python.ready)
+                .clicked()
+            {
+                install = true;
+            }
+        });
     });
     if install {
         app.dispatch_message(
@@ -415,7 +432,7 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
                     if profile.exists {
                         ui.text(format_size(profile.bytes)).muted();
                     } else {
-                        ui.badge("Folder unavailable");
+                        ui.badge("Folder unavailable").danger();
                     }
                     if profile.game_title.is_none()
                         && profile.exists
@@ -524,51 +541,94 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
     else {
         return;
     };
+    let busy = app.busy.is_some();
     let mut next = preferences;
     let mut changed = false;
 
-    ui.card().children(|ui| {
-        ui.heading("Settings");
-        if ui
-            .switch(&mut next.record_logs, "Record launch output")
-            .disabled(app.busy.is_some())
-            .changed()
-        {
-            changed = true;
-        }
-        if ui
-            .select(&mut next.log_level, &LEVELS)
-            .disabled(app.busy.is_some())
-            .changed()
-        {
-            changed = true;
-        }
-        ui.row().w_fill().items_center().gap(6).children(|ui| {
-            ui.text("Scan depth").w_fill();
+    ui.column().w_fill().gap(12).children(|ui| {
+        ui.card().children(|ui| {
+            ui.text("Launch").font_semibold();
             if ui
-                .button("−")
-                .small()
-                .outline()
-                .disabled(next.scan.depth == 0 || app.busy.is_some())
-                .clicked()
+                .switch(&mut next.record_logs, "Record launch output")
+                .disabled(busy)
+                .changed()
             {
-                next.scan.depth = next.scan.depth.saturating_sub(1);
                 changed = true;
             }
-            ui.text(next.scan.depth);
-            if ui
-                .button("+")
-                .small()
-                .outline()
-                .disabled(next.scan.depth >= MAX_DEPTH || app.busy.is_some())
-                .clicked()
-            {
-                next.scan.depth += 1;
-                changed = true;
-            }
+            ui.text("Writes runner output and launch diagnostics to the game's profile.")
+                .text_sm()
+                .muted();
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.text("Log level").w_fill();
+                if ui
+                    .select(&mut next.log_level, &LEVELS)
+                    .w(160)
+                    .disabled(busy)
+                    .changed()
+                {
+                    changed = true;
+                }
+            });
         });
-        ui.text("Scan exclusions and appearance are restored with the scan page.")
-            .muted();
+
+        ui.card().children(|ui| {
+            ui.text("Scanning").font_semibold();
+            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                ui.text("Default depth").w_fill();
+                if ui
+                    .button("−")
+                    .small()
+                    .outline()
+                    .disabled(next.scan.depth == 0 || busy)
+                    .clicked()
+                {
+                    next.scan.depth = next.scan.depth.saturating_sub(1);
+                    changed = true;
+                }
+                ui.text(next.scan.depth).mono();
+                if ui
+                    .button("+")
+                    .small()
+                    .outline()
+                    .disabled(next.scan.depth >= MAX_DEPTH || busy)
+                    .clicked()
+                {
+                    next.scan.depth += 1;
+                    changed = true;
+                }
+            });
+            ui.text("New scans start at this folder depth; the scan dialog can override it.")
+                .text_sm()
+                .muted();
+        });
+
+        ui.card().children(|ui| {
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.text("Window").font_semibold().w_fill();
+                if next.custom_title_bar != app.custom_title_bar {
+                    ui.badge("Restart to apply").warning();
+                } else {
+                    ui.badge(if app.custom_title_bar {
+                        "App-drawn"
+                    } else {
+                        "System"
+                    });
+                }
+            });
+            if ui
+                .switch(
+                    &mut next.custom_title_bar,
+                    "Draw the title bar and window buttons",
+                )
+                .disabled(busy)
+                .changed()
+            {
+                changed = true;
+            }
+            ui.text("Takes effect after restarting GameManager.")
+                .text_sm()
+                .muted();
+        });
     });
 
     if changed && app.busy.is_none() {

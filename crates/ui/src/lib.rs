@@ -1,12 +1,14 @@
 //! CPU-rendered desktop presentation built only on the application message API.
 //!
-//! The pass-1 interface uses CPUI's default light and dark themes and the
-//! platform's native window decorations. It keeps no presentation components
-//! of its own: widgets, theming, dialogs and toasts come from CPUI.
+//! The desktop uses CPUI's default light and dark themes and draws its own
+//! title bar unless the preference selects the system decorations. It keeps no
+//! presentation components of its own: widgets, theming, dialogs and toasts
+//! come from CPUI.
 
 #![forbid(unsafe_code)]
 
 mod app;
+mod chrome;
 mod dialogs;
 mod editor;
 mod jobs;
@@ -19,6 +21,7 @@ use std::io;
 use std::sync::Arc;
 
 use cpui::Options;
+use gamemanager_api::{Context, Event, Message, Snapshot};
 
 use app::GameManager;
 
@@ -27,17 +30,30 @@ use app::GameManager;
 /// # Errors
 ///
 /// Returns an error when the window or renderer cannot be created.
-pub fn run(context: Arc<dyn gamemanager_api::Context>) -> io::Result<()> {
+pub fn run(context: Arc<dyn Context>) -> io::Result<()> {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "the desktop requires an active Wayland session; use --help for command-line usage",
         ));
     }
+    // Window decorations are fixed when the window is created, so read the
+    // preference before opening it and reuse the same snapshot for the shell.
+    let initial = match context.dispatch(Message::Snapshot) {
+        Ok(Event::Snapshot(snapshot)) => Some(*snapshot),
+        Ok(_) | Err(_) => None,
+    };
+    let custom_title_bar = initial
+        .as_ref()
+        .is_none_or(|snapshot: &Snapshot| snapshot.preferences.custom_title_bar);
     let options = Options::new("GameManager")
         .size(1180, 780)
         .min_size(720, 520)
-        .app_id("io.choco.gamemanager");
-    cpui::run(options, GameManager::new(context))
-        .map_err(|error| io::Error::other(error.to_string()))
+        .app_id("io.choco.gamemanager")
+        .decorations(!custom_title_bar);
+    cpui::run(
+        options,
+        GameManager::with_initial(context, initial, custom_title_bar),
+    )
+    .map_err(|error| io::Error::other(error.to_string()))
 }

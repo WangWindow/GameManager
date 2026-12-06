@@ -101,7 +101,8 @@ results cannot be imported; only selected entries are imported.
 - todo E1: multi-process profile test: two processes, one exits, both exit.
 - todo E2: live + stale records and lock serialization tests.
 - todo E3: scan failure/retry and stale-result UI state tests.
-- todo E4: six-theme Wayland startup smoke after UI changes.
+- todo E4: Wayland startup smoke with app-drawn and system title bars after UI
+  changes.
 - todo E5: fmt, strict Clippy, workspace tests, and build before each commit.
 
 ## Docs and release

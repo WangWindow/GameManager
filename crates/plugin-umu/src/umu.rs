@@ -57,7 +57,7 @@ pub fn prepare(game: &Game, context: &LaunchContext) -> io::Result<Command> {
     if !wine::prefix_ready(&context.wine_prefix) {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "the selected Wine prefix is not ready; create it in Settings > Components > UMU",
+            "the selected Wine prefix is not ready; create or repair it in Manage > Components",
         ));
     }
     logging::debug!(

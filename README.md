@@ -34,15 +34,15 @@ drag supported files or NW.js package folders onto the library to import them.
 | UMU | Windows executable |
 | External | File opened by a custom command |
 
-Install NW.js or UMU in **Settings > Components**. For Windows games, use the
-default Wine prefix or create a named prefix and select it in Game Settings.
+Install NW.js or UMU in **Manage > Components**. For Windows games, use the
+default Wine prefix or create a named prefix and select it in **Edit game**.
 For command-line usage without a desktop session, run `gamemanager --help`.
 
 ## Saves and logs
 
 Data lives in `$XDG_DATA_HOME/io.choco.gamemanager` (default:
 `~/.local/share/io.choco.gamemanager`). Removing a game leaves its files and
-profile in place. **Settings > Profiles** can permanently delete unlinked
+profile in place. **Manage > Profiles** can permanently delete unlinked
 profiles after confirmation. Profile isolation is not a security sandbox.
 
 Application logs are in `logs/gamemanager.log`. A game's separate log is at

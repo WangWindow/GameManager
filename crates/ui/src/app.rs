@@ -12,6 +12,7 @@ use gamemanager_api::{
     RunnerKind, Snapshot,
 };
 
+use crate::chrome;
 use crate::dialogs;
 use crate::editor::{self, EditorForm, PathPick};
 use crate::jobs::{self, Job, MessageJob};
@@ -96,6 +97,8 @@ pub(crate) struct GameManager {
     pub(crate) new_prefix_error: Option<String>,
     pub(crate) drop_handled: bool,
     pub(crate) scan: Option<ScanState>,
+    /// Fixed when the window opens; changing the preference needs a restart.
+    pub(crate) custom_title_bar: bool,
 }
 
 impl GameManager {
@@ -139,7 +142,25 @@ impl GameManager {
             new_prefix_error: None,
             drop_handled: false,
             scan: None,
+            custom_title_bar: false,
         }
+    }
+
+    /// Builds the app with the snapshot and chrome choice read before the
+    /// window opened.
+    pub(crate) fn with_initial(
+        context: Arc<dyn Context>,
+        snapshot: Option<Snapshot>,
+        custom_title_bar: bool,
+    ) -> Self {
+        let mut app = Self::new(context);
+        app.custom_title_bar = custom_title_bar;
+        if let Some(snapshot) = snapshot {
+            app.sort = snapshot.preferences.sort;
+            app.sort_loaded = true;
+            app.snapshot = Some(snapshot);
+        }
+        app
     }
 
     fn drain_jobs(&mut self) {
@@ -559,6 +580,7 @@ impl GameManager {
 
     fn header(&mut self, ui: &mut Ui<'_>) -> (bool, bool, bool, bool) {
         let busy = self.busy.is_some();
+        let library = self.view == View::Library;
         let mut add = false;
         let mut scan = false;
         let mut refresh = false;
@@ -566,29 +588,41 @@ impl GameManager {
         ui.row()
             .w_fill()
             .items_center()
-            .gap(10)
+            .gap(12)
             .px(16)
             .py(10)
             .children(|ui| {
-                ui.title("GameManager");
-                ui.spacer();
-                if ui
-                    .button("Add game")
-                    .icon(IconName::Plus)
-                    .primary()
-                    .disabled(busy)
-                    .clicked()
-                {
-                    add = true;
+                if !self.custom_title_bar {
+                    ui.text("GameManager").text_size(18.0).font_semibold();
                 }
-                if ui
-                    .button("Scan")
-                    .icon(IconName::Folder)
-                    .outline()
-                    .disabled(busy)
-                    .clicked()
-                {
-                    scan = true;
+                ui.segmented(&mut self.view)
+                    .small()
+                    .aria_label("Section")
+                    .children(|group| {
+                        for (view, label) in VIEWS {
+                            group.item(view, label);
+                        }
+                    });
+                ui.spacer();
+                if library {
+                    if ui
+                        .button("Add game")
+                        .icon(IconName::Plus)
+                        .primary()
+                        .disabled(busy)
+                        .clicked()
+                    {
+                        add = true;
+                    }
+                    if ui
+                        .button("Scan")
+                        .icon(IconName::Folder)
+                        .outline()
+                        .disabled(busy)
+                        .clicked()
+                    {
+                        scan = true;
+                    }
                 }
                 if ui
                     .button("Refresh")
@@ -605,20 +639,25 @@ impl GameManager {
             .items_center()
             .gap(8)
             .px(16)
+            .pb(10)
             .children(|ui| {
-                ui.tabs(&mut self.view, &VIEWS).line();
-                ui.spacer();
-                ui.text_input(&mut self.search)
-                    .icon(IconName::Search)
-                    .placeholder("Search games")
-                    .w(260);
-                if ui
-                    .select(&mut self.sort, &SORTS)
-                    .w(140)
-                    .disabled(busy)
-                    .changed()
-                {
-                    sort_changed = true;
+                if library {
+                    ui.text_input(&mut self.search)
+                        .icon(IconName::Search)
+                        .placeholder("Search games")
+                        .w(320);
+                    ui.spacer();
+                    ui.text("Sort").text_sm().muted();
+                    if ui
+                        .select(&mut self.sort, &SORTS)
+                        .w(140)
+                        .disabled(busy)
+                        .changed()
+                    {
+                        sort_changed = true;
+                    }
+                } else {
+                    ui.tabs(&mut self.manage, &MANAGE_TABS).line();
                 }
             });
         (add, scan, refresh, sort_changed)
@@ -645,6 +684,9 @@ impl GameManager {
             .py(6)
             .bg(muted)
             .children(|ui| {
+                if self.busy.is_some() {
+                    ui.spinner();
+                }
                 if status.is_empty() {
                     ui.text("Ready").text_sm().muted().w_fill();
                 } else {
@@ -655,6 +697,7 @@ impl GameManager {
     }
 
     fn shell(&mut self, ui: &mut Ui<'_>) {
+        chrome::title_bar(self, ui);
         let (add, scan, refresh, sort_changed) = self.header(ui);
         dialogs::feedback_card(self, ui);
         ui.column()
@@ -695,7 +738,11 @@ impl App for GameManager {
     fn update(&mut self, app: &mut AppControl<'_>) {
         if self.waker.is_none() {
             self.waker = Some(app.waker());
-            self.load_snapshot();
+            if self.snapshot.is_some() {
+                self.schedule_covers();
+            } else {
+                self.load_snapshot();
+            }
         }
         self.drain_jobs();
         self.drop_handled = false;
@@ -774,10 +821,13 @@ mod render_tests {
     }
 
     pub(super) fn snapshot() -> Snapshot {
+        let mut needs_setup = game(3, "Needs Setup", RunnerKind::Umu);
+        needs_setup.needs_setup = true;
         Snapshot {
             games: vec![
                 game(1, "Example", RunnerKind::Native),
                 game(2, "Windows Game", RunnerKind::Umu),
+                needs_setup,
             ],
             components: vec![ComponentSummary {
                 component: Component::Nwjs,
@@ -838,6 +888,17 @@ mod render_tests {
         );
         let (target, _) = render(app);
         if let Ok(path) = std::env::var("CPUI_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+
+    #[test]
+    fn custom_title_bar_renders_offscreen() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(snapshot());
+        app.custom_title_bar = true;
+        let (target, _) = render(app);
+        if let Ok(path) = std::env::var("CPUI_CHROME_SNAPSHOT") {
             write_ppm(&target, &path);
         }
     }
@@ -913,6 +974,23 @@ mod page_render_tests {
     }
 
     #[test]
+    fn settings_page_renders_offscreen() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(super::render_tests::snapshot());
+        app.view = View::Manage;
+        app.manage = ManageTab::Settings;
+        app.custom_title_bar = true;
+        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
+        let mut context = cpui::Context::new(cpui::Theme::dark());
+        let output = context.frame(&mut target, &mut app);
+        assert!(output.damaged > 0.0);
+        context.frame(&mut target, &mut app);
+        if let Ok(path) = std::env::var("CPUI_SETTINGS_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+
+    #[test]
     fn profiles_page_renders_offscreen() {
         let mut app = GameManager::new(Arc::new(UnusedContext));
         app.snapshot = Some(super::render_tests::snapshot());
@@ -954,6 +1032,17 @@ mod state_tests {
         ) -> Result<LaunchReport, gamemanager_api::LaunchError> {
             Err(gamemanager_api::LaunchError::from(ApiError::new("unused")))
         }
+    }
+
+    #[test]
+    fn the_initial_snapshot_prefills_sort_and_chrome() {
+        let mut snapshot = super::render_tests::snapshot();
+        snapshot.preferences.sort = LibrarySort::Runner;
+        let app = GameManager::with_initial(Arc::new(UnusedContext), Some(snapshot), true);
+        assert!(app.custom_title_bar);
+        assert!(app.sort_loaded);
+        assert_eq!(app.sort, LibrarySort::Runner);
+        assert!(app.snapshot.is_some());
     }
 
     #[test]

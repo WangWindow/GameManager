@@ -4,9 +4,8 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
 use gamemanager_api::{
-    Context, DesignSystem, Event, GameDraft, LaunchOutcome, LaunchReport, Level, LibrarySort,
-    LibraryView, Message, OperationProgress, RunnerKind, ScanOptions, ScanRequest, ScanSelection,
-    ThemePreference,
+    Context, Event, GameDraft, LaunchOutcome, LaunchReport, Level, LibrarySort, Message,
+    OperationProgress, RunnerKind, ScanOptions, ScanRequest, ScanSelection,
 };
 use gamemanager_config::Preferences;
 
@@ -136,13 +135,10 @@ fn preferences_and_errors_round_trip() {
     let temp = tempfile::tempdir().unwrap();
     let service = Service::new(temp.path().join("data"));
     let preferences = Preferences {
-        theme: ThemePreference::CatppuccinMocha,
-        style: DesignSystem::Fluent,
         record_logs: false,
-        view: LibraryView::Cards,
-        compact_grid: true,
         sort: LibrarySort::Runner,
         log_level: Level::Debug,
+        custom_title_bar: true,
         scan: ScanOptions {
             depth: 2,
             exclude: vec!["ignored/".into()],

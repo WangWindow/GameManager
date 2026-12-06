@@ -322,7 +322,7 @@ pub fn start_wine_tool(root: &Path, id: Option<&str>, program: Option<&Path>) ->
     if !prefix_ready(&prefix) {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "the selected Wine prefix is not ready; create it in Settings > Components > UMU",
+            "the selected Wine prefix is not ready; create or repair it in Manage > Components",
         ));
     }
     let tool = match program {

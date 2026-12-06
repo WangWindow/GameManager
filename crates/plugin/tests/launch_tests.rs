@@ -258,10 +258,7 @@ fn wine_prefix_is_shared_and_must_be_prepared_before_umu_launch() {
         .command(&game, &context(temp.path(), game.id))
         .unwrap_err();
     assert!(error.to_string().contains("Wine prefix"), "{error}");
-    assert!(
-        error.to_string().contains("Settings > Components > UMU"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("Manage > Components"), "{error}");
 
     fs::create_dir_all(prefix.join("drive_c")).unwrap();
     fs::write(prefix.join("system.reg"), "prefix").unwrap();

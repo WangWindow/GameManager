@@ -163,9 +163,10 @@ Older per-game `profiles/<id>/wine` directories are not migrated or deleted.
 - `$XDG_DATA_HOME/io.choco.gamemanager/logs/gamemanager.log` — diagnostics.
   `GAMEMANAGER_LOG` overrides the level, `GAMEMANAGER_LOG_STDERR=1` mirrors it.
 
-`Preferences` includes appearance, runner-output logging, compact grid,
-default library sort, and scan defaults. Older snapshots deserialize with
-defaults for fields they do not contain.
+`Preferences` includes runner-output logging, default library sort, scan
+defaults, log level, and the app-drawn title bar choice. Older files
+deserialize with defaults for missing fields; removed theme/style/view keys from
+the previous UI toolkit are ignored rather than rejecting the document.
 
 ## Extending runners
 
@@ -227,8 +228,10 @@ change persisted targets, runtime locations, or Wine prefixes.
 
 ## UI structure
 
-The desktop is a CPUI app with native window decorations and CPUI's default
-light/dark themes:
+The desktop is a CPUI app. It draws its own title bar and window controls by
+default; **Manage > Settings** can switch to the system decorations, which
+takes effect after a restart. CPUI's default light/dark themes follow the
+system appearance:
 
 - library page with Refresh, Add game, Scan, search, sort, a virtualized card
   grid, and a status bar;
@@ -243,11 +246,14 @@ light/dark themes:
   Winecfg, run a program, delete), managed Python, profiles, maintenance
   paths/log actions, and general preferences;
 - library cards show covers decoded and cropped on a worker thread; the card
-  grid is virtualized by rows. Each card offers Play, Edit, Remove, and Log.
-  Native window decorations and CPUI's default themes are used; there is no
-  project-owned widget crate. The header switcher and artwork-card library
-  follow the Bottles layout, reimplemented with CPUI widgets rather than copied
-  from its GPL code.
+  grid is virtualized by rows. Each card offers Play or Set up, Edit, Remove,
+  and Log, with Setup needed marked on the card.
+- the application-drawn title bar has drag, minimize, maximize/restore, and
+  close controls; system decorations remain available as a preference.
+  CPUI's default themes are used and there is no project-owned widget crate.
+  The header switcher and artwork-card library follow the Bottles layout, and
+  the title bar follows winc's app-drawn chrome, reimplemented with CPUI widgets
+  rather than copied from either project.
 
 Application contract tests live in `crates/app/tests/{library,scan,service}.rs`.
 Runner and component contract tests live in `crates/plugin/tests/`. Tests that

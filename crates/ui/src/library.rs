@@ -7,7 +7,7 @@ use gamemanager_api::{GameSummary, LibrarySort};
 use crate::app::GameManager;
 
 const CARD_WIDTH: f32 = 244.0;
-const CARD_HEIGHT: f32 = 268.0;
+const CARD_HEIGHT: f32 = 244.0;
 const COVER_HEIGHT: f32 = 124.0;
 const GAP: f32 = 16.0;
 
@@ -31,6 +31,7 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut edit = None;
     let mut remove = None;
     let mut log = None;
+    let mut setup = false;
 
     ui.column().w_fill().h_fill().p(16).gap(12).children(|ui| {
         if let Some(error) = app.error.clone() {
@@ -83,6 +84,7 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                                             Action::Edit => edit = Some(game.id),
                                             Action::Remove => remove = Some(game.id),
                                             Action::Log => log = Some(game.id),
+                                            Action::Setup => setup = true,
                                         },
                                     );
                                 });
@@ -124,6 +126,10 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
     if let Some(id) = log {
         app.reveal_launch_log(id, ui);
     }
+    if setup {
+        app.view = crate::app::View::Manage;
+        app.manage = crate::app::ManageTab::Components;
+    }
     if add {
         app.open_editor(ui, None);
     }
@@ -137,6 +143,7 @@ enum Action {
     Edit,
     Remove,
     Log,
+    Setup,
 }
 
 fn card(
@@ -147,45 +154,90 @@ fn card(
     cover: Option<&Bitmap>,
     mut on: impl FnMut(Action),
 ) {
-    ui.card().w(CARD_WIDTH).children(|ui| {
-        ui.row()
-            .w_fill()
-            .h(COVER_HEIGHT)
-            .bg(theme.muted)
-            .rounded_md()
-            .justify_center()
-            .items_center()
-            .children(|ui| {
-                if let Some(bitmap) = cover {
-                    ui.image(bitmap).size(CARD_WIDTH, COVER_HEIGHT);
-                } else {
-                    ui.text(initials(&game.title)).text_size(32.0).muted();
+    ui.card().w(CARD_WIDTH).h(CARD_HEIGHT).children(|ui| {
+        ui.column().w_fill().h_fill().children(|ui| {
+            ui.row()
+                .w_fill()
+                .h(COVER_HEIGHT)
+                .bg(theme.muted)
+                .rounded_md()
+                .justify_center()
+                .items_center()
+                .children(|ui| {
+                    if let Some(bitmap) = cover {
+                        ui.image(bitmap).size(CARD_WIDTH, COVER_HEIGHT);
+                    } else {
+                        ui.text(initials(&game.title)).text_size(32.0).muted();
+                    }
+                });
+            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                ui.text(&game.title).font_semibold().truncate().w_fill();
+                ui.badge(game.runner.label());
+            });
+            if game.needs_setup {
+                ui.badge("Setup needed").warning().icon(IconName::Warning);
+            }
+            ui.spacer();
+            ui.row().w_fill().gap(6).children(|ui| {
+                if game.needs_setup {
+                    if ui
+                        .button("Set up")
+                        .small()
+                        .icon(IconName::Gear)
+                        .primary()
+                        .w_fill()
+                        .disabled(busy)
+                        .clicked()
+                    {
+                        on(Action::Setup);
+                    }
+                } else if ui
+                    .button("Play")
+                    .small()
+                    .icon(IconName::Play)
+                    .primary()
+                    .w_fill()
+                    .disabled(busy)
+                    .clicked()
+                {
+                    on(Action::Play);
+                }
+                if ui
+                    .button("Edit")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Edit)
+                    .icon_only()
+                    .tooltip("Edit game")
+                    .disabled(busy)
+                    .clicked()
+                {
+                    on(Action::Edit);
+                }
+                if ui
+                    .button("Log")
+                    .small()
+                    .ghost()
+                    .icon(IconName::FileText)
+                    .icon_only()
+                    .tooltip("Open launch log")
+                    .clicked()
+                {
+                    on(Action::Log);
+                }
+                if ui
+                    .button("Remove")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Trash)
+                    .icon_only()
+                    .tooltip("Remove from library")
+                    .disabled(busy)
+                    .clicked()
+                {
+                    on(Action::Remove);
                 }
             });
-        ui.row().w_fill().items_center().gap(6).children(|ui| {
-            ui.text(&game.title).truncate().w_fill();
-            ui.badge(game.runner.label());
-        });
-        ui.row().w_fill().gap(6).children(|ui| {
-            if ui.button("Play").small().primary().disabled(busy).clicked() {
-                on(Action::Play);
-            }
-            if ui.button("Edit").small().outline().disabled(busy).clicked() {
-                on(Action::Edit);
-            }
-            if ui
-                .button("Remove")
-                .small()
-                .ghost()
-                .danger()
-                .disabled(busy)
-                .clicked()
-            {
-                on(Action::Remove);
-            }
-            if ui.button("Log").small().ghost().clicked() {
-                on(Action::Log);
-            }
         });
     });
 }

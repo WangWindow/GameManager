@@ -10,14 +10,14 @@ mod model;
 
 pub use context::Context;
 pub use error::ApiError;
-pub use gamemanager_config::{DesignSystem, Level, MAX_DEPTH, MAX_EXCLUSIONS, Preferences};
+pub use gamemanager_config::{Level, MAX_DEPTH, MAX_EXCLUSIONS, Preferences};
 pub use gamemanager_core::{
     Component, LaunchTarget, OperationProgress, RunnerKind, validate_wine_prefix_id,
 };
 pub use launch::{LaunchError, LaunchExit, LaunchExitCallback, LaunchOutcome, LaunchReport};
 pub use message::{Event, Message};
 pub use model::{
-    ComponentAction, ComponentSummary, Game, GameDraft, GameSummary, LibrarySort, LibraryView,
-    ProfileSummary, PythonSummary, ScanCandidate, ScanEntry, ScanOptions, ScanRequest,
-    ScanSelection, Snapshot, ThemePreference, WinePrefixSummary, WineSummary,
+    ComponentAction, ComponentSummary, Game, GameDraft, GameSummary, LibrarySort, ProfileSummary,
+    PythonSummary, ScanCandidate, ScanEntry, ScanOptions, ScanRequest, ScanSelection, Snapshot,
+    WinePrefixSummary, WineSummary,
 };

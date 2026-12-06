@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use gamemanager_config::Preferences;
 use gamemanager_core::{Component, LaunchTarget, RunnerKind};
 
-pub use gamemanager_config::{LibrarySort, LibraryView, ScanOptions, ThemePreference};
+pub use gamemanager_config::{LibrarySort, ScanOptions};
 pub use gamemanager_core::Game;
 
 /// A library row prepared for display and editing.

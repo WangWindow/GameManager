@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
-use gamemanager_app::library::{Library, Preferences, ThemePreference};
+use gamemanager_app::library::{Library, Preferences};
 use gamemanager_core::{LaunchTarget, NewGame};
 
 fn entry(root: &Path, name: &str) -> NewGame {
@@ -89,7 +89,6 @@ fn orphan_profiles_are_not_reused_and_preferences_round_trip() {
         2
     );
     let preferences = Preferences {
-        theme: ThemePreference::NeutralDark,
         record_logs: false,
         ..Preferences::default()
     };
