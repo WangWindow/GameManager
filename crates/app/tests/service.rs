@@ -921,7 +921,9 @@ fn a_running_wine_tool_blocks_prefix_deletion() {
         r#"#!/bin/sh
 : > "$WINEPREFIX/tool-started"
 printf '%s\n' "$$" > "$WINEPREFIX/tool-pid"
-exec sleep 2
+while [ ! -e "$WINEPREFIX/tool-release" ]; do
+  sleep 0.05
+done
 "#,
     );
     let service = Service::new(root.clone());
@@ -952,10 +954,15 @@ exec sleep 2
         .trim()
         .parse()
         .unwrap();
-    let _ = std::process::Command::new("kill")
-        .arg(pid.to_string())
-        .status();
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    fs::write(prefix.join("tool-release"), "").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::path::Path::new(&format!("/proc/{pid}")).exists()
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+
     service
         .dispatch(Message::RemoveWinePrefix { id: "alpha".into() })
         .unwrap();

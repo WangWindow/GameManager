@@ -988,6 +988,20 @@ mod state_tests {
     }
 
     #[test]
+    fn a_failed_cover_decode_stays_pending_without_a_second_job() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        let path = PathBuf::from("/games/Example/cover.png");
+        app.cover_pending.insert(7, path.clone());
+        app.cover_active = 1;
+        app.waker = Some(Waker::new(|| {}));
+        app.snapshot = Some(super::render_tests::snapshot());
+        app.handle(Job::Cover(7, path.clone(), None));
+        assert_eq!(app.cover_active, 0);
+        assert_eq!(app.cover_pending.get(&7), Some(&path));
+        assert!(app.rx.try_recv().is_err());
+    }
+
+    #[test]
     fn an_exit_from_an_older_attempt_is_dropped() {
         let mut app = GameManager::new(Arc::new(UnusedContext));
         app.launch_generation = 2;
