@@ -2,6 +2,11 @@
 
 A Linux game launcher.
 
+> **Preview 0.12.0 (`feat/cpui`)** — the desktop is being rebuilt on CPUI.
+> Add/Edit, launch, and the library work; Scan, drag-and-drop, Components,
+> Profiles, covers, and the right-click launch-log action are not restored yet.
+> The CLI remains available; do not treat this branch as a release.
+
 ## Install
 
 Download from the
@@ -17,8 +22,9 @@ cargo run --release --locked
 
 ## Add and launch games
 
-Drop supported files or NW.js package folders into the library, or use **Scan**
-to find games in a directory before importing them.
+Use **Add game** to choose a native executable or script, an NW.js package,
+a Windows executable, or an External command. **Scan** and drag-and-drop import
+are not restored in this preview.
 
 | Runner | Input |
 | --- | --- |
@@ -35,11 +41,11 @@ For command-line usage without a desktop session, run `gamemanager --help`.
 
 Data lives in `$XDG_DATA_HOME/io.choco.gamemanager` (default:
 `~/.local/share/io.choco.gamemanager`). Removing a game leaves its files and
-profile in place. **Settings > Profiles** can permanently delete unused profiles
-after confirmation. Profile isolation is not a security sandbox.
+profile in place. **Settings > Profiles** can permanently delete unlinked
+profiles after confirmation. Profile isolation is not a security sandbox.
 
 Application logs are in `logs/gamemanager.log`. To find a game's separate log,
-right-click it and choose **Show launch log**.
+open `profiles/<id>/launch.log` in the data directory.
 
 Upgrading from 0.10.x? Reimport your games with **Add** or **Scan**. Old data is
 not migrated or deleted. Keep it until you have transferred and verified your saves.
