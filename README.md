@@ -2,11 +2,10 @@
 
 A Linux game launcher.
 
-> **Preview 0.12.0 (`feat/cpui`)** — the desktop is being rebuilt on CPUI.
-> Library cards, Add/Edit, Scan, launch, drag-and-drop, Components, Python,
-> Profiles, Maintenance, and covers are available. List view and per-prefix
+> **0.12.0** — the desktop is rebuilt on CPUI with a Bottles-style library,
+> Add/Edit, Scan, launch, drag-and-drop, Components, Python, Profiles,
+> Maintenance, covers, and an app-drawn title bar. List view and per-prefix
 > environment settings are not restored yet.
-> The CLI remains available; do not treat this branch as a release.
 
 ## Install
 
