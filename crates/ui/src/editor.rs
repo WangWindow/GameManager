@@ -1,504 +1,177 @@
-//! Game editor: identity, runner, launch configuration, profile, danger.
+//! The pass-1 game draft used by the CPUI editor dialog.
 
-use gamemanager_ui_kit::backend as gpui;
-use gamemanager_ui_kit::backend::assets::IconName;
-use gamemanager_ui_kit::backend::component::button::{Button, ButtonVariants as _};
-use gamemanager_ui_kit::backend::component::{
-    Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _,
-};
-use gamemanager_ui_kit::backend::prelude::FluentBuilder as _;
-use gamemanager_ui_kit::backend::{
-    AnyElement, Entity, FontWeight, IntoElement, ParentElement as _, Styled as _, px,
-};
 use std::path::PathBuf;
 
-use gamemanager_api::RunnerKind;
-use gamemanager_ui_components::form_controls::{TextArea, TextInput};
-use gamemanager_ui_components::navigation::{DropdownMenu as _, PopupMenuItem};
-use gamemanager_ui_components::theme::{ColorExt, UiTheme};
-use gamemanager_ui_components::{
-    AppButton, Card, PathField, SectionHeader, Tone, hint, info_callout,
-};
+use gamemanager_api::{GameDraft, GameSummary, RunnerKind};
 
-use super::controls::{runner_icon, wine_prefix_name, wine_prefix_ready};
-use super::forms::{EditorRecovery, EntryPick};
-use super::shell::Desktop;
+/// One editable game record. Fields stay as text until the application validates.
+pub(crate) struct EditorForm {
+    pub(crate) id: Option<u64>,
+    pub(crate) title: String,
+    pub(crate) entry: String,
+    pub(crate) root: String,
+    pub(crate) command: String,
+    pub(crate) arguments: String,
+    pub(crate) runner: RunnerKind,
+    /// True once the user picks a runner, or for an existing game.
+    pub(crate) runner_changed: bool,
+    /// Kept unchanged: pass 1 has no cover editor.
+    pub(crate) cover: Option<PathBuf>,
+    /// Kept unchanged: pass 1 has no Wine prefix picker.
+    pub(crate) wine_prefix: Option<String>,
+    /// A moved or missing entry that should be resolved in this editor.
+    pub(crate) recovery_missing: Option<PathBuf>,
+}
 
-pub(super) fn editor_content(
-    app: &Desktop,
-    view: &Entity<Desktop>,
-    theme: &UiTheme,
-    cx: &gpui::App,
-) -> AnyElement {
-    let Some(form) = &app.editor else {
-        return gpui::div().into_any_element();
-    };
-    let busy = app.busy();
-    let selected_prefix = form.wine_prefix.clone();
-    let prefix_ready = wine_prefix_ready(app, selected_prefix.as_deref());
-    let entry_value = form.entry.read(cx).value().to_string();
-    let cover_value = form.cover.read(cx).value().to_string();
-    let root_value = form.root.read(cx).value().to_string();
-    let command_value = form.command.read(cx).value().to_string();
-
-    let mut body = gpui::div().v_flex().w_full().gap(px(14.0));
-
-    if let Some(recovery) = &form.recovery {
-        body = body.child(recovery_callout(theme, recovery));
-    }
-
-    body = body.child(section(
-        "Identity",
-        if form.recovery.is_some() {
-            "Choose the moved entry. Other settings are kept."
-        } else {
-            "What appears in the library and how it starts."
-        },
-        gpui::div()
-            .v_flex()
-            .w_full()
-            .gap(px(12.0))
-            .child(field(
-                theme,
-                "Title",
-                None,
-                TextInput::new(&form.title)
-                    .aria_label("Title")
-                    .disabled(busy),
-                None,
-            ))
-            .child(
-                gpui::div()
-                    .v_flex()
-                    .w_full()
-                    .gap(px(4.0))
-                    .child(path_field_form(
-                        view,
-                        theme,
-                        "Entry",
-                        &form.entry,
-                        &entry_value,
-                        busy,
-                        false,
-                        BrowseKind::Entry,
-                    ))
-                    .child(hint(theme, "Files and folders are detected automatically.")),
-            )
-            .child(path_field_form(
-                view,
-                theme,
-                "Cover",
-                &form.cover,
-                &cover_value,
-                busy,
-                true,
-                BrowseKind::Cover,
-            )),
-    ));
-
-    let mut runner_row = gpui::div().h_flex().flex_wrap().gap(px(3.0));
-    for (index, kind) in RunnerKind::ALL.into_iter().enumerate() {
-        let entity = view.clone();
-        let selected = form.explicit_runner && form.runner == kind;
-        runner_row = runner_row.child(
-            Button::new(("editor-runner", index))
-                .icon(Icon::new(runner_icon(kind)).size(px(15.0)))
-                .label(kind.label())
-                .small()
-                .selected(selected)
-                .when(selected, |button| button.secondary())
-                .when(!selected, |button| button.outline())
-                .disabled(busy)
-                .tooltip(format!("Use the {} runner", kind.label()))
-                .on_click(move |_, _, cx| {
-                    entity.update(cx, |this, cx| this.set_runner(kind, cx));
-                }),
-        );
-    }
-    let runner_note = if form.explicit_runner {
-        match form.runner {
-            RunnerKind::Native => "Executable or script on this machine.",
-            RunnerKind::Nwjs => "Folder, manifest, or HTML document.",
-            RunnerKind::Umu => "Windows executable through a Wine prefix managed by UMU.",
-            RunnerKind::External => "Any input file plus a custom command.",
+impl EditorForm {
+    /// A blank draft for a new game. The runner is inferred until it is changed.
+    pub(crate) fn new() -> Self {
+        Self {
+            id: None,
+            title: String::new(),
+            entry: String::new(),
+            root: String::new(),
+            command: String::new(),
+            arguments: String::new(),
+            runner: RunnerKind::Native,
+            runner_changed: false,
+            cover: None,
+            wine_prefix: None,
+            recovery_missing: None,
         }
+    }
+
+    /// A draft that preserves every pass-1 field of an existing game.
+    pub(crate) fn from_game(game: &GameSummary) -> Self {
+        Self {
+            id: Some(game.id),
+            title: game.title.clone(),
+            entry: game.entry.to_string_lossy().into_owned(),
+            root: game.root.to_string_lossy().into_owned(),
+            command: game
+                .command
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            arguments: game.arguments.join("\n"),
+            runner: game.runner,
+            runner_changed: true,
+            cover: game.cover.clone(),
+            wine_prefix: game.wine_prefix.clone(),
+            recovery_missing: None,
+        }
+    }
+
+    /// The message payload for `AddGame` or `UpdateGame`.
+    pub(crate) fn draft(&self) -> GameDraft {
+        GameDraft {
+            title: self.title.trim().to_owned(),
+            root: path_field(&self.root),
+            entry: PathBuf::from(self.entry.trim()),
+            runner: self.runner,
+            explicit_runner: self.id.is_some() || self.runner_changed,
+            command: path_field(&self.command),
+            arguments: argument_lines(&self.arguments),
+            cover: self.cover.clone(),
+            wine_prefix: (self.runner == RunnerKind::Umu)
+                .then(|| self.wine_prefix.clone())
+                .flatten(),
+        }
+    }
+}
+
+/// One literal argument per line, preserving empty and padded lines.
+pub(crate) fn argument_lines(value: &str) -> Vec<String> {
+    if value.is_empty() {
+        Vec::new()
     } else {
-        "Detected from the entry. Choose a runner to override it."
-    };
-    let mut runner_body = gpui::div()
-        .v_flex()
-        .w_full()
-        .gap(px(10.0))
-        .child(runner_row)
-        .child(hint(theme, runner_note));
-    if form.runner == RunnerKind::External {
-        runner_body = runner_body
-            .child(path_field_form(
-                view,
-                theme,
-                "Command",
-                &form.command,
-                &command_value,
-                busy,
-                false,
-                BrowseKind::Command,
-            ))
-            .child(hint(theme, "Bare names resolve through PATH."));
+        value.split('\n').map(str::to_owned).collect()
     }
-    if form.explicit_runner && form.runner == RunnerKind::Umu {
-        runner_body = runner_body.child(wine_prefix_picker(
-            app,
-            view,
-            theme,
-            form,
-            busy,
-            prefix_ready,
-        ));
-    }
-    body = body.child(section(
-        "Runner",
-        "Choose how GameManager starts this game.",
-        runner_body,
-    ));
+}
 
-    body = body.child(section(
-        "Launch",
-        "Working directory and literal arguments.",
-        gpui::div()
-            .v_flex()
-            .w_full()
-            .gap(px(12.0))
-            .child(path_field_form(
-                view,
-                theme,
-                "Working directory",
-                &form.root,
-                &root_value,
-                busy,
-                true,
-                BrowseKind::Root,
-            ))
-            .child(hint(theme, "Blank uses the entry’s directory."))
-            .child(field(
-                theme,
-                "Arguments",
-                Some("one per line"),
-                TextArea::new(&form.arguments)
-                    .aria_label("Arguments")
-                    .disabled(busy),
-                Some("${game_path} and ${game_name} expand without a shell."),
-            )),
-    ));
+/// A blank path stays `None`; whitespace around a real path is trimmed.
+pub(crate) fn path_field(value: &str) -> Option<PathBuf> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| PathBuf::from(value))
+}
 
-    if let (Some(profile), Some(state)) = (&form.profile, &form.profile_field) {
-        body = body.child(section(
-            "Profile",
-            "Game data stays with this library entry.",
-            gpui::div()
-                .v_flex()
-                .w_full()
-                .gap(px(8.0))
-                .child(field_label(
-                    theme,
-                    "Data directory",
-                    false,
-                    PathField::new(state)
-                        .aria_label("Profile data directory")
-                        .reveal(profile)
-                        .disabled(busy),
-                ))
-                .child(hint(
-                    theme,
-                    "Removing this game does not delete these files.",
-                )),
-        ));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> GameSummary {
+        GameSummary {
+            id: 7,
+            title: "Example".into(),
+            root: PathBuf::from("/games/Example"),
+            entry: PathBuf::from("/games/Example/game.exe"),
+            runner: RunnerKind::Umu,
+            command: None,
+            arguments: vec!["--quick".into(), "two words".into()],
+            cover: Some(PathBuf::from("/games/cover.png")),
+            cover_image: None,
+            profile: PathBuf::from("/data/profiles/7"),
+            needs_setup: false,
+            wine_prefix: Some("default".into()),
+        }
     }
 
-    if let Some(id) = form.id {
-        let remove = view.clone();
-        body = body.child(
-            Card::new()
-                .border_color(theme.color.danger.hsla())
-                .child(
-                    gpui::div()
-                        .h_flex()
-                        .w_full()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(
-                            Icon::new(IconName::CircleAlert)
-                                .size(px(18.0))
-                                .text_color(theme.color.danger.hsla()),
-                        )
-                        .child(
-                            gpui::div()
-                                .v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(2.0))
-                                .child(
-                                    gpui::div()
-                                        .text_size(px(theme.text.body))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme.color.text.hsla())
-                                        .child("Remove from library"),
-                                )
-                                .child(hint(
-                                    theme,
-                                    "Only the library record is removed. Files, profiles, and saves stay.",
-                                )),
-                        )
-                        .child(
-                            AppButton::new("remove-game")
-                                .label("Remove")
-                                .danger()
-                                .outline()
-                                .small()
-                                .disabled(busy)
-                                .on_click(move |_, window, cx| {
-                                    remove.update(cx, |this, cx| this.remove(id, window, cx));
-                                }),
-                        ),
-                ),
+    #[test]
+    fn new_games_keep_the_inferred_runner_until_the_select_changes() {
+        let form = EditorForm::new();
+        let draft = form.draft();
+        assert!(!draft.explicit_runner);
+        assert_eq!(draft.runner, RunnerKind::Native);
+        assert!(draft.cover.is_none());
+        assert!(draft.wine_prefix.is_none());
+    }
+
+    #[test]
+    fn changing_the_runner_makes_it_explicit() {
+        let mut form = EditorForm::new();
+        form.runner = RunnerKind::External;
+        form.runner_changed = true;
+        assert!(form.draft().explicit_runner);
+    }
+
+    #[test]
+    fn existing_games_preserve_runner_cover_prefix_and_fields() {
+        let game = sample();
+        let form = EditorForm::from_game(&game);
+        let draft = form.draft();
+        assert_eq!(draft.title, "Example");
+        assert_eq!(draft.entry, PathBuf::from("/games/Example/game.exe"));
+        assert_eq!(draft.root, Some(PathBuf::from("/games/Example")));
+        assert_eq!(draft.runner, RunnerKind::Umu);
+        assert!(draft.explicit_runner);
+        assert_eq!(draft.cover, Some(PathBuf::from("/games/cover.png")));
+        assert_eq!(draft.wine_prefix.as_deref(), Some("default"));
+        assert_eq!(draft.arguments, ["--quick", "two words"]);
+    }
+
+    #[test]
+    fn a_non_umu_runner_drops_the_wine_prefix() {
+        let mut form = EditorForm::from_game(&sample());
+        form.runner = RunnerKind::Native;
+        assert!(form.draft().wine_prefix.is_none());
+    }
+
+    #[test]
+    fn argument_lines_preserve_empty_and_padded_lines() {
+        assert!(argument_lines("").is_empty());
+        assert_eq!(
+            argument_lines("--one\n\n  padded  \n"),
+            ["--one", "", "  padded  ", ""]
         );
     }
 
-    body.into_any_element()
-}
-
-fn section(title: &str, description: &str, body: impl IntoElement) -> AnyElement {
-    Card::new()
-        .child(SectionHeader::new(title).description(description))
-        .child(body)
-        .into_any_element()
-}
-
-/// Keeps a moved entry visible while the rest of the game record is preserved.
-fn recovery_callout(theme: &UiTheme, recovery: &EditorRecovery) -> AnyElement {
-    Card::new()
-        .border_color(theme.color.warning.hsla())
-        .child(
-            gpui::div()
-                .v_flex()
-                .w_full()
-                .gap(px(7.0))
-                .child(
-                    gpui::div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            Icon::new(IconName::TriangleAlert)
-                                .size(px(17.0))
-                                .text_color(theme.color.warning.hsla()),
-                        )
-                        .child(
-                            gpui::div()
-                                .text_size(px(theme.text.body))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.color.text.hsla())
-                                .child("Find the game entry"),
-                        ),
-                )
-                .child(info_callout(
-                    theme,
-                    Tone::Warning,
-                    format!(
-                        "The recorded entry no longer exists: {}",
-                        recovery.missing_entry.display()
-                    ),
-                ))
-                .child(hint(
-                    theme,
-                    "Choose the moved file or folder in Entry below. The runner, arguments, and other settings are kept. If the working directory also moved, clear it to use the new entry’s folder.",
-                )),
-        )
-        .into_any_element()
-}
-
-#[derive(Clone, Copy)]
-enum BrowseKind {
-    Entry,
-    Cover,
-    Root,
-    Command,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn path_field_form(
-    view: &Entity<Desktop>,
-    theme: &UiTheme,
-    label: &str,
-    state: &Entity<gamemanager_ui_kit::backend::component::input::InputState>,
-    value: &str,
-    busy: bool,
-    optional: bool,
-    browse: BrowseKind,
-) -> AnyElement {
-    let mut field = PathField::new(state)
-        .aria_label(label)
-        .editable()
-        .disabled(busy);
-    if !value.trim().is_empty() {
-        field = match browse {
-            BrowseKind::Root => field.reveal(PathBuf::from(value)),
-            BrowseKind::Entry | BrowseKind::Cover | BrowseKind::Command => {
-                field.reveal_file(PathBuf::from(value))
-            }
-        };
-    }
-    let entity = view.clone();
-    let field = if matches!(browse, BrowseKind::Entry) {
-        let folder = view.clone();
-        field
-            .browse_action(
-                IconName::FileSearch,
-                "Choose game file",
-                move |_, window, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.browse_entry(EntryPick::File, window, cx)
-                    });
-                },
-            )
-            .browse_action(
-                IconName::FolderSearch,
-                "Choose game folder",
-                move |_, window, cx| {
-                    folder.update(cx, |this, cx| {
-                        this.browse_entry(EntryPick::Folder, window, cx);
-                    });
-                },
-            )
-    } else {
-        field.on_browse(move |_, window, cx| {
-            entity.update(cx, |this, cx| match browse {
-                BrowseKind::Cover => this.browse_cover(window, cx),
-                BrowseKind::Root => this.browse_root(window, cx),
-                BrowseKind::Command => this.browse_command(window, cx),
-                BrowseKind::Entry => unreachable!("entry pickers use separate modes"),
-            });
-        })
-    };
-    field_label(theme, label, optional, field)
-}
-
-fn wine_prefix_picker(
-    app: &Desktop,
-    view: &Entity<Desktop>,
-    theme: &UiTheme,
-    form: &super::forms::EditorForm,
-    busy: bool,
-    ready: bool,
-) -> AnyElement {
-    let selected = form.wine_prefix.clone();
-    let label = wine_prefix_name(selected.as_deref());
-    let prefixes: Vec<(String, bool)> = app
-        .wine_list
-        .iter()
-        .map(|prefix| (prefix.id.clone(), prefix.ready))
-        .collect();
-    let picker_entity = view.clone();
-    let picker = Button::new("wine-prefix-picker")
-        .label(label.clone())
-        .icon(Icon::new(IconName::Wine).size(px(15.0)))
-        .dropdown_caret(true)
-        .outline()
-        .small()
-        .tooltip("Choose a Wine prefix")
-        .accessibility_label(format!("Wine prefix: {label}"))
-        .disabled(busy)
-        .dropdown_menu(move |menu, _, _| {
-            let mut menu = menu;
-            {
-                let entity = picker_entity.clone();
-                menu = menu.item(
-                    PopupMenuItem::new("Default")
-                        .checked(selected.is_none())
-                        .on_click(move |_, _, cx| {
-                            entity.update(cx, |this, cx| this.set_wine_prefix(None, cx));
-                        }),
-                );
-            }
-            for (id, ready) in &prefixes {
-                let entity = picker_entity.clone();
-                let id = id.clone();
-                let ready = *ready;
-                menu = menu.item(
-                    PopupMenuItem::new(if ready {
-                        id.clone()
-                    } else {
-                        format!("{id} · Not ready")
-                    })
-                    .checked(selected.as_deref() == Some(id.as_str()))
-                    .on_click(move |_, _, cx| {
-                        entity.update(cx, |this, cx| this.set_wine_prefix(Some(id.clone()), cx));
-                    }),
-                );
-            }
-            menu
-        });
-
-    let mut body = gpui::div()
-        .v_flex()
-        .w_full()
-        .gap(px(7.0))
-        .child(field_label(theme, "Wine prefix", false, picker));
-    if !ready {
-        body = body.child(info_callout(
-            theme,
-            Tone::Warning,
-            "This Wine prefix isn’t ready. Launch stays disabled until it is prepared in Settings › Components.",
-        ));
-    }
-    body.into_any_element()
-}
-
-fn field(
-    theme: &UiTheme,
-    label: &str,
-    optional: Option<&str>,
-    control: impl IntoElement,
-    hint_text: Option<&str>,
-) -> AnyElement {
-    let mut content = field_label(theme, label, optional.is_some(), control);
-    if let Some(hint_text) = hint_text {
-        content = gpui::div()
-            .v_flex()
-            .w_full()
-            .gap(px(4.0))
-            .child(content)
-            .child(hint(theme, hint_text))
-            .into_any_element();
-    }
-    content
-}
-
-fn field_label(
-    theme: &UiTheme,
-    label: &str,
-    optional: bool,
-    control: impl IntoElement,
-) -> AnyElement {
-    let mut label_row = gpui::div().h_flex().items_center().gap(px(7.0)).child(
-        gpui::div()
-            .text_size(px(theme.text.caption))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.color.text_secondary.hsla())
-            .child(label.to_owned()),
-    );
-    if optional {
-        label_row = label_row.child(
-            gpui::div()
-                .text_size(px(theme.text.caption))
-                .text_color(theme.color.text_tertiary.hsla())
-                .child("Optional"),
+    #[test]
+    fn path_fields_trim_and_reject_blank_values() {
+        assert_eq!(path_field(""), None);
+        assert_eq!(path_field("   "), None);
+        assert_eq!(
+            path_field(" /games/Example "),
+            Some(PathBuf::from("/games/Example"))
         );
     }
-    gpui::div()
-        .v_flex()
-        .w_full()
-        .gap(px(5.0))
-        .child(label_row)
-        .child(control)
-        .into_any_element()
 }

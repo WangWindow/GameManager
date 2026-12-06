@@ -10,10 +10,7 @@ message API; neither calls storage, scanning, or process launch directly.
 gamemanager (binary and CLI)
 ├── gamemanager-ui
 │   ├── gamemanager-api
-│   ├── gamemanager-ui-kit
-│   └── gamemanager-ui-components
-│       ├── gamemanager-ui-kit
-│       └── gamemanager-ui-theme
+│   └── cpui
 └── gamemanager-app
     ├── gamemanager-api
     ├── gamemanager-config
@@ -33,11 +30,7 @@ gamemanager-sandbox     per-game profile directories and environment
 gamemanager-plugin      runner trait, registry, component lifecycle dispatch
 gamemanager-api         Message, Event, Context, and owned view models
 gamemanager-app         Service: implements Context and owns persistence/scanning
-gamemanager-ui-kit      GPUI facade, embedded assets, and builder utilities
-gamemanager-ui-theme    Dependency-free sRGB palettes and semantic colors
-gamemanager-ui-components
-                        Public controls, widget styles, and palette bindings
-gamemanager-ui          GPUI Wayland shell, library views, and dialogs
+gamemanager-ui          CPUI desktop: library, launch, and editor
 gamemanager             binary: builds Service and routes CLI/UI
 ```
 
@@ -46,8 +39,10 @@ gamemanager             binary: builds Service and routes CLI/UI
 `gamemanager-api` for application behavior. The root binary constructs the
 concrete `Service`. `gamemanager-log` is a leaf used by the binary, app, config,
 and plugin layers; the UI reads the active path/level through `Snapshot` and
-`Preferences`. `gamemanager-ui-theme` has no dependencies. The conversion to
-GPUI colors and widget-specific bindings belongs to `gamemanager-ui-components`.
+`Preferences`.
+
+`gamemanager-ui` uses CPUI 0.1.4 directly for widgets, theming, icons, dialogs,
+toasts, and file dialogs. There is no project-owned UI component crate.
 
 ## Message boundary
 
@@ -96,9 +91,9 @@ SavePreferences(Preferences)
 `WinePrefixPrepared`, `WineToolStarted`, `PythonInstalled`, `LogCleared`, and
 `PreferencesSaved`.
 
-The controller in `gamemanager-ui::shell` runs each message on a background
-task and posts the result back to the GPUI entity. The CLI runs the same
-messages synchronously. This keeps filesystem work, validation, and process
+The CPUI app drains an `mpsc` queue in `App::update`; workers send a typed
+job and wake the app. The CLI runs the same application messages
+synchronously. This keeps filesystem work, validation, and process
 launch out of render callbacks. Runtime installation can emit byte counts for
 each archive and indeterminate progress for stages such as extraction. The
 desktop shows that progress by the action that initiated the operation,
@@ -125,7 +120,7 @@ from a Windows executable. This does not change the library or the game.
 ## Data flow
 
 ```text
-GPUI view ──Context──► Service::dispatch / Service::launch
+CPUI app ──Context──► Service::dispatch / Service::launch
                          ├── Library     (locked TOML snapshot)
                          ├── scan        (read-only traversal + review)
                          ├── Registry    (Runner trait per launch method)
@@ -231,81 +226,23 @@ change persisted targets, runtime locations, or Wine prefixes.
 
 ## UI structure
 
-The desktop is one library page:
+The desktop is a CPUI app with native window decorations and CPUI's default
+light/dark themes:
 
-- title bar with app identity, Scan, Add, and a direct Settings gear;
-- library header with card/list toggle, density, sort, search, runner filter,
-  and refresh; scan and settings use a bounded minus/value/plus depth control
-  and an itemized exclusion-rule editor shared by both surfaces;
-- separate file and folder pickers; the entry path determines whether NW.js
-  opens a package or a standalone HTML document;
-- Settings is tabbed: General, Components, Python, Profiles, and Maintenance.
-  Wine prefixes are managed within the UMU component;
-- one scroll region for the card grid or list rows;
-- status bar with the last action and game count.
+- library page with Refresh, Add game, search, a virtual list, and a status bar;
+- launch results distinguish a running process, a wrapper handoff, an early
+  exit, and an unconfirmed start; a failure card offers the recorded log and
+  entry relocation;
+- Add/Edit is one dialog over a typed draft. Existing cover and Wine prefix
+  fields are preserved; the current pass has no cover or prefix picker;
+- scan, settings, components, Python, profiles, covers, and file pickers are
+  not yet restored.
 
-Feature work happens in dialogs: Add / Game settings, Scan, and Settings.
-Component management is the Components tab inside Settings. Settings uses fixed
-tabs above a scrolling content area. Each dialog owns one draft, scrolls its own
-body, and keeps its footer actions visible. Closing a dialog
-discards scan review state and editor drafts; saving publishes through the
-same message API.
-
-`Components` in Settings means shared runtime components (NW.js, UMU, and
-Wine prefixes), not design widgets or runner plugins. The `plugin` crate holds
-launch strategies; `ui-components` holds reusable controls. The two names stay
-separate because the managed objects are runtimes, not installable UI plugins.
-
-`crates/ui-kit` exposes the GPUI backend and the complete embedded icon catalog.
-`crates/ui-theme` defines six semantic sRGB palettes. `crates/ui-components`
-owns public controls, the Base, Fluent, and GitHub widget styles, and
-the semantic bindings that apply a palette to each control. Separate
-`Control style` and `Color theme` preferences can be combined at runtime.
-There is no `ui-style` crate: style-specific control decisions stay with the
-components they affect.
-
-Control builders inherit both choices by default. For example,
-`AppButton::rounded` and `AppButton::custom` override
-one button's radius or colors, and `Card::background` overrides one card's
-surface. These overrides leave the active style and theme unchanged.
-
-The library renders compact cover cards or information-dense list rows from
-the same sorted `GameSummary` data.
-
-Control styles draw from [shadcn/ui](https://ui.shadcn.com/docs/theming),
-[Fluent 2](https://fluent2.microsoft.design/), and
-[GitHub Primer](https://primer.style/). Shape, density, switch geometry,
-surface treatment, and native shadow differ by style even when the palette is
-unchanged. Path fields pair the value with a folder action and, when editable,
-a native picker.
-
-### Control library
-
-The [shadcn component index](https://ui.shadcn.com/docs/components) is a
-coverage reference, not a requirement to reproduce the React or CSS API.
-Use the native interaction model for focus, keyboard input, accessibility,
-scrolling, and state. The public API is grouped by responsibility:
-
-| Module | Purpose |
-| --- | --- |
-| `button`, `surface` | Actions, cards, badges, and semantic tones |
-| `form_controls`, `selection`, `path` | Inputs, text areas, OTP, fields, selects, comboboxes, date pickers, checkboxes, radio groups, switches, sliders, toggles, and file paths |
-| `navigation`, `overlays` | Tabs, menus, breadcrumbs, pagination, accordions, dialogs, drawers, sheets, popovers, hover cards, command palettes, and tooltips |
-| `composition`, `layout` | Typography, item slots, sizing, code blocks, scrolling, and resize handles |
-| `data` | Tables, lists, charts, carousels, avatars, messages, and traces |
-| `feedback` | Alerts, toasts, progress, skeletons, and empty states |
-
-Use `Configure::configure` or the builder methods to change one instance.
-Call `gamemanager_ui_components::init` once at startup with a style and theme.
-For app-wide customization, start with `UiTheme::new(style, theme)`, override
-the desired tokens, and pass the result to `install_configuration`. Import
-common controls directly from `gamemanager_ui_components`, or use its
-individual modules to access their parts and builders.
-
-Native equivalents are intentional: the desktop drawer is a bottom sheet
-rather than a touch-swipe panel; the non-searchable select is a native-kit
-popup rather than an HTML select. This crate does not target React, CSS, or
-the separate shadcn AI Elements registry.
+CPUI reads the desktop's appearance, uses system fonts with fontconfig
+fallback, and provides AccessKit semantics for its built-in widgets. The
+virtual list keeps large libraries cheap. A responsive card grid, cover
+cropping, and custom title-bar treatment, if needed, are application work, not
+UI-framework work.
 
 Application contract tests live in `crates/app/tests/{library,scan,service}.rs`.
 Runner and component contract tests live in `crates/plugin/tests/`. Tests that

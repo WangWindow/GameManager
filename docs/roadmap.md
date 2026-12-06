@@ -1,6 +1,8 @@
 # Roadmap
 
 Working checklist for the reliability and structure work after 0.11.1.
+On `feat/cpui`, version 0.12.0 is a CPUI desktop preview; the phases below
+resume on `main` and are not a release gate for that branch.
 Status values: done, next, todo, decision, blocked.
 
 ## Baseline
@@ -88,12 +90,10 @@ results cannot be imported; only selected entries are imported.
 - todo D4: use already-compiled `walkdir` for directory size.
 - todo D5: SHA-256 verification for UMU/NW.js downloads (`sha2` already in the
   tree).
-- todo D6: prune dead exports (`ui-kit` root icons, unused cover exports, test-
-  only `app` re-exports).
-- todo D7: when touching it, move `ui/src/components.rs` under settings as
-  `runtime_components.rs`.
-- todo D8: one import rule: native controls from `ui-kit`, project wrappers
-  from `ui-components`.
+- done D6: the legacy GPUI crates (`ui-kit`, `ui-theme`, `ui-components`) are
+  removed on `feat/cpui`.
+- obsolete D7/D8: the GPUI naming collision and import split disappeared with
+  those crates.
 - todo D9: one title derivation shared by scan and library.
 
 ## Quality gates
@@ -116,10 +116,11 @@ results cannot be imported; only selected entries are imported.
 
 - Allowed: mature, heavily used crates such as `walkdir` and `sha2`;
   `icoextract_rs` is the user's own crate.
-- Rejected: `winer`, `winetop-core`, CPUI, Winc, Bottles Next, and new
-  low-adoption projects.
+- Rejected: `winer`, `winetop-core`, Winc, Bottles Next, and new low-adoption
+  projects. CPUI 0.1.4 is an explicit `feat/cpui` preview exception, pinned
+  exactly; it is not a general dependency for `main`.
 - Scope: direct dependencies and critical transitive dependencies (network,
-  archives). Do not audit every GPUI transitive crate.
+  archives). Do not audit every CPUI transitive crate.
 - Prefer removing duplicated logic before adding a dependency.
 
 ## Explicitly out of scope
@@ -127,7 +128,8 @@ results cannot be imported; only selected entries are imported.
 - Moving `api` into `core` or adding `app-command`/`app-message` crates.
 - Dynamic plugins or a versioned plugin protocol.
 - Taking over Proton, or adding Proton downloads/rollback.
-- Rewriting the UI, fixing one theme, or migrating to CPUI.
+- Rewriting the UI or fixing one theme on `main`. The CPUI preview is tracked
+  on `feat/cpui`; it must not merge or tag 0.12.0 before parity.
 - Changing `library.toml`, game ID rules, or the keep-saves-on-remove policy.
 
 ## Decisions
@@ -152,3 +154,13 @@ results cannot be imported; only selected entries are imported.
 - A2: done (static copy plus focused workflow test).
 - A3: done (10/10 default-parallel runs, `2025c52`).
 - A4: pending explicit push approval.
+
+## 0.12 CPUI preview (`feat/cpui`)
+
+- pass 1: CPUI shell, snapshot, library list/search, launch, add/edit, launch
+  recovery; typed paths; legacy GPUI crates removed; version 0.12.0. Not a
+  release.
+- pass 2: scan dialog, settings tabs, components/Python/profiles, file pickers,
+  covers, remove, progress, parity checks.
+- pass 3: visual and Wayland validation, parity checks, docs/CI, then decide
+  whether to merge. Pushing or tagging needs approval.
