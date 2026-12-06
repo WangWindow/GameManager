@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.12.0] - 2026-12-06
+
+- docs: prepare the 0.12.0 release (db3bd3c)
+- style(ui): remove the top-bar wordmark (2b5507c)
+- refactor(ui): align the desktop with the winc design study (5c5f656)
+- feat(ui): add app-drawn window chrome and drop legacy settings (909d909)
+- test: make the remaining gate evidence deterministic (37fb399)
+- fix: finish the pass-2 gate blockers (49d4da1)
+- test: cover the Wine-prefix deletion fence (b658235)
+- fix: close the pass-2 gate gaps (08ccd6b)
+- feat(ui): add card launch-log access and document layout sources (03a1d01)
+- refactor(ui): split shell, dialogs, and launch feedback (96394c3)
+- feat(ui): restore Wine tools on the components page (0f8024b)
+- feat(ui): add Bottles-style library and management pages (6a6442b)
+- docs: mark the CPUI desktop as a preview (4c736de)
+- feat(ui): replace GPUI with CPUI and remove legacy crates (78cd8ad)
+- docs(roadmap): record gate A progress (2ffb701)
+- test(plugin): serialize fixture spawns to avoid ETXTBSY (2025c52)
+- docs: track the reliability and structure roadmap (b42edc9)
+- docs: plan named Wine prefix lifecycle (e226ffa)
+- feat(launch): report observed startup outcomes and guard active profiles (6f2392c)
+
+
 ## [0.11.1] - 2026-12-02
 
 - chore(release): prepare 0.11.1 with gpui-kit 0.12 (d84c4a2)
