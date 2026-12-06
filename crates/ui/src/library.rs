@@ -30,6 +30,7 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut play = None;
     let mut edit = None;
     let mut remove = None;
+    let mut log = None;
 
     ui.column().w_fill().h_fill().p(16).gap(12).children(|ui| {
         if let Some(error) = app.error.clone() {
@@ -71,6 +72,7 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                                             Action::Play => play = Some(game.id),
                                             Action::Edit => edit = Some(game.id),
                                             Action::Remove => remove = Some(game.id),
+                                            Action::Log => log = Some(game.id),
                                         }
                                     });
                                 });
@@ -109,6 +111,9 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
         app.remove_id = Some(id);
         ui.open_dialog("remove");
     }
+    if let Some(id) = log {
+        app.reveal_launch_log(id, ui);
+    }
     if add {
         app.open_editor(ui, None);
     }
@@ -121,6 +126,7 @@ enum Action {
     Play,
     Edit,
     Remove,
+    Log,
 }
 
 fn card(
@@ -166,6 +172,9 @@ fn card(
                 .clicked()
             {
                 on(Action::Remove);
+            }
+            if ui.button("Log").small().ghost().clicked() {
+                on(Action::Log);
             }
         });
     });

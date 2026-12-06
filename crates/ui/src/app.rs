@@ -462,6 +462,29 @@ impl GameManager {
         ui.open_dialog("scan");
     }
 
+    pub(crate) fn reveal_launch_log(&mut self, id: u64, ui: &mut Ui<'_>) {
+        let path = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.games.iter().find(|game| game.id == id))
+            .map(|game| game.profile.join("launch.log"));
+        match path {
+            Some(path) if path.is_file() => {
+                if std::process::Command::new("xdg-open")
+                    .arg(&path)
+                    .spawn()
+                    .is_err()
+                {
+                    ui.toast("Could not open the launch log").danger();
+                }
+            }
+            _ => {
+                ui.toast("No launch log has been recorded for this game.")
+                    .primary();
+            }
+        }
+    }
+
     pub(crate) fn remove_game(&mut self, id: u64) {
         self.remove_id = None;
         self.dispatch_message(Message::RemoveGame { id }, MessageJob::Removed, "Removing…");

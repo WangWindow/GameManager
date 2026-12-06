@@ -103,3 +103,17 @@ expansion or `$VAR` interpolation.
 - [wineboot](https://man.archlinux.org/man/wineboot.1.en)
 - [winecfg](https://man.archlinux.org/man/winecfg.1.en)
 - [UMU launcher environment](https://github.com/Open-Wine-Components/umu-launcher/blob/main/docs/umu.1.scd)
+
+## Comparison with Faugus Launcher
+
+Faugus is a pragmatic UMU frontend, but it makes the opposite trade-offs on the
+two boundaries that matter here: it picks and downloads Proton into Steam's
+`compatibilitytools.d`, sets `PROTONPATH` per game, and accepts free-text prefix
+paths with `rmtree` deletion. GameManager keeps Proton UMU-managed, strips
+`PROTONPATH`, and only deletes validated managed prefixes with symlink,
+reference, and process checks. Do not import its Proton manager, launch-time
+auto-updates, or detached-process killing.
+
+The useful UX ideas are the prefix-usage warning before deletion and the
+practice of discarding a prefix created during a cancelled Add flow. The first
+is implemented; the second remains a possible refinement.

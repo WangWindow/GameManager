@@ -4,8 +4,8 @@ A Linux game launcher.
 
 > **Preview 0.12.0 (`feat/cpui`)** — the desktop is being rebuilt on CPUI.
 > Library cards, Add/Edit, Scan, launch, drag-and-drop, Components, Python,
-> Profiles, Maintenance, and covers are available. The right-click launch-log
-> action, list view, and per-prefix environment settings are not restored yet.
+> Profiles, Maintenance, and covers are available. List view and per-prefix
+> environment settings are not restored yet.
 > The CLI remains available; do not treat this branch as a release.
 
 ## Install
@@ -46,7 +46,8 @@ profile in place. **Settings > Profiles** can permanently delete unlinked
 profiles after confirmation. Profile isolation is not a security sandbox.
 
 Application logs are in `logs/gamemanager.log`. A game's separate log is at
-`profiles/<id>/launch.log`; the launch failure card offers **Open launch log**.
+`profiles/<id>/launch.log`; the card's **Log** button and the launch failure
+card open it.
 
 Upgrading from 0.10.x? Reimport your games with **Add** or **Scan**. Old data is
 not migrated or deleted. Keep it until you have transferred and verified your saves.

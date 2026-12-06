@@ -243,8 +243,11 @@ light/dark themes:
   Winecfg, run a program, delete), managed Python, profiles, maintenance
   paths/log actions, and general preferences;
 - library cards show covers decoded and cropped on a worker thread; the card
-  grid is virtualized by rows. Native window decorations and CPUI's default
-  themes are used; there is no project-owned widget crate.
+  grid is virtualized by rows. Each card offers Play, Edit, Remove, and Log.
+  Native window decorations and CPUI's default themes are used; there is no
+  project-owned widget crate. The header switcher and artwork-card library
+  follow the Bottles layout, reimplemented with CPUI widgets rather than copied
+  from its GPL code.
 
 Application contract tests live in `crates/app/tests/{library,scan,service}.rs`.
 Runner and component contract tests live in `crates/plugin/tests/`. Tests that
