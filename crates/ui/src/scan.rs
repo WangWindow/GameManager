@@ -113,8 +113,14 @@ pub(crate) fn scan_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
         ui.row().w_fill().gap(6).children(|ui| {
             ui.text_input(&mut scan.directory_text)
                 .placeholder("/path/to/games")
-                .w_fill();
-            if ui.button("Browse…").small().disabled(busy).clicked() {
+                .w_fill()
+                .disabled(busy || scan.scanning);
+            if ui
+                .button("Browse…")
+                .small()
+                .disabled(busy || scan.scanning)
+                .clicked()
+            {
                 browse = true;
             }
         });
@@ -139,7 +145,9 @@ pub(crate) fn scan_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
             {
                 scan.depth += 1;
             }
-            ui.select(&mut scan.preferred, &RUNNERS).w(120);
+            ui.select(&mut scan.preferred, &RUNNERS)
+                .w(120)
+                .disabled(busy || scan.scanning);
         });
         ui.text_input(&mut scan.exclusions)
             .placeholder("Exclusion regular expressions, one per line")
@@ -169,6 +177,7 @@ pub(crate) fn scan_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                 }
             });
             let mut selected = scan.selected.clone();
+            let mut entries = scan.entry.clone();
             ui.list(scan.candidates.len())
                 .row_height(34)
                 .h(260)
@@ -178,7 +187,7 @@ pub(crate) fn scan_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                     ui.row().w_fill().items_center().gap(8).children(|ui| {
                         if ui
                             .checkbox(&mut checked, &candidate.title)
-                            .disabled(candidate.duplicate)
+                            .disabled(candidate.duplicate || busy || scan.scanning)
                             .changed()
                         {
                             selected[index] = checked;
@@ -186,17 +195,29 @@ pub(crate) fn scan_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                         if candidate.duplicate {
                             ui.badge("Already imported");
                         } else {
-                            ui.text(
-                                candidate
-                                    .entries
-                                    .first()
-                                    .map_or("", |entry| entry.runner.label()),
-                            )
-                            .muted();
+                            let mut chosen = entries.get(index).copied().unwrap_or_default();
+                            let options: Vec<(usize, String)> = candidate
+                                .entries
+                                .iter()
+                                .enumerate()
+                                .map(|(entry_index, entry)| {
+                                    (
+                                        entry_index,
+                                        format!(
+                                            "{} · {}",
+                                            entry.runner.label(),
+                                            entry.path.display()
+                                        ),
+                                    )
+                                })
+                                .collect();
+                            ui.select(&mut chosen, &options).small().w_fill();
+                            entries[index] = chosen;
                         }
                     });
                 });
             scan.selected = selected;
+            scan.entry = entries;
         }
         ui.row().w_fill().justify_end().gap(8).children(|ui| {
             if ui.button("Close").outline().disabled(busy).clicked() {
@@ -205,7 +226,7 @@ pub(crate) fn scan_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
             if ui
                 .button("Scan")
                 .primary()
-                .disabled(busy || scan.directory_text.trim().is_empty())
+                .disabled(busy || scan.scanning || scan.directory_text.trim().is_empty())
                 .clicked()
             {
                 start = true;
@@ -289,6 +310,32 @@ mod tests {
         assert!(scan.options().is_err());
         scan.depth = 2;
         assert!(scan.options().is_ok());
+    }
+
+    #[test]
+    fn a_nonzero_entry_choice_is_preserved_for_import() {
+        let mut scan = ScanState::new(ScanOptions::default());
+        let mut first = candidate(false);
+        first.entries = vec![
+            gamemanager_api::ScanEntry {
+                runner: RunnerKind::Native,
+                path: "/games/Example/a.sh".into(),
+                target: gamemanager_api::LaunchTarget::Native {
+                    program: "/games/Example/a.sh".into(),
+                },
+            },
+            gamemanager_api::ScanEntry {
+                runner: RunnerKind::Umu,
+                path: "/games/Example/b.exe".into(),
+                target: gamemanager_api::LaunchTarget::Umu {
+                    program: "/games/Example/b.exe".into(),
+                },
+            },
+        ];
+        scan.candidates = vec![first];
+        scan.selected = vec![true];
+        scan.entry = vec![1];
+        assert_eq!(scan.selections()[0].entry, 1);
     }
 
     #[test]

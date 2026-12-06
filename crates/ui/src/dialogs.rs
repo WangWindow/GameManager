@@ -152,21 +152,28 @@ pub(crate) fn remove_wine_prefix_dialog(app: &mut GameManager, ui: &mut Ui<'_>) 
     if !ui.is_dialog_open("remove-wine-prefix") {
         ui.open_dialog("remove-wine-prefix");
     }
+    let directory = app
+        .snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.wine_list.iter().find(|prefix| prefix.id == id))
+        .map(|prefix| prefix.directory.display().to_string())
+        .unwrap_or_else(|| "the managed Wine prefix directory".into());
     let confirmed = ui
         .alert_dialog("remove-wine-prefix", format!("Delete Wine prefix {id}?"))
-        .description(
-            "This permanently removes the prefix registry, drive_c, and saves inside it.                  Close games and Wine tools using it first.",
-        )
+        .description(format!(
+            "Path: {directory}. This permanently removes the prefix registry, drive_c, and saves inside it. GameManager checks processes it started; a process started elsewhere or with a cleared environment may still be using it."
+        ))
         .confirm("Delete prefix")
         .danger()
         .confirmed();
     if confirmed {
-        app.remove_wine_prefix = None;
-        app.dispatch_message(
+        if app.dispatch_message(
             Message::RemoveWinePrefix { id },
             MessageJob::WinePrefix,
             "Deleting Wine prefix…",
-        );
+        ) {
+            app.remove_wine_prefix = None;
+        }
     } else if !ui.is_dialog_open("remove-wine-prefix") {
         app.remove_wine_prefix = None;
     }
@@ -186,12 +193,13 @@ pub(crate) fn remove_profile_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
         .danger()
         .confirmed();
     if confirmed {
-        app.remove_profile_id = None;
-        app.dispatch_message(
+        if app.dispatch_message(
             Message::RemoveOrphanProfile { id },
             MessageJob::Profiles,
             "Deleting profile…",
-        );
+        ) {
+            app.remove_profile_id = None;
+        }
     } else if !ui.is_dialog_open("remove-profile") {
         app.remove_profile_id = None;
     }

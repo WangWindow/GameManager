@@ -295,12 +295,15 @@ impl Library {
         })
     }
 
-    /// Deletes an unlinked named Wine prefix while holding the library lock.
+    /// Stages an unlinked named Wine prefix while holding the library lock.
+    ///
+    /// The callback renames the prefix to a tombstone; the caller releases the
+    /// locks before deleting it.
     ///
     /// # Errors
     ///
     /// Returns an error if a game still references the prefix, or if the
-    /// caller's removal callback fails. The library snapshot is not changed.
+    /// caller's staging callback fails. The library snapshot is not changed.
     pub fn remove_wine_prefix<T>(
         &self,
         id: &str,

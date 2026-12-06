@@ -178,12 +178,14 @@ impl GameManager {
             }
             Job::Cover(id, path, bitmap) => {
                 self.cover_active = self.cover_active.saturating_sub(1);
-                if self.cover_pending.get(&id) == Some(&path) {
-                    self.cover_pending.remove(&id);
-                }
                 if let Some(bitmap) = bitmap {
+                    if self.cover_pending.get(&id) == Some(&path) {
+                        self.cover_pending.remove(&id);
+                    }
                     self.covers.insert(id, (path, bitmap));
                 }
+                // Keep a failed decode pending so it is not retried in a loop;
+                // a later snapshot with a different path schedules a fresh read.
                 self.schedule_covers();
             }
             Job::Launched {

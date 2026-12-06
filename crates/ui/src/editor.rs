@@ -32,7 +32,7 @@ pub(crate) struct EditorForm {
     pub(crate) cover: Option<PathBuf>,
     /// The editable cover path text.
     pub(crate) cover_text: String,
-    /// Kept unchanged: the current pass has no Wine prefix picker.
+    /// The selected named prefix; `None` keeps the default prefix.
     pub(crate) wine_prefix: Option<String>,
     /// A moved or missing entry that should be resolved in this editor.
     pub(crate) recovery_missing: Option<PathBuf>,

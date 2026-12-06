@@ -169,8 +169,12 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
         });
         for prefix in &prefixes {
             ui.card().children(|ui| {
+                ui.text(&prefix.id).font_semibold();
+                ui.text(prefix.directory.display())
+                    .mono()
+                    .muted()
+                    .truncate();
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.text(&prefix.id).font_semibold().w_fill();
                     if prefix.ready {
                         ui.badge("Ready");
                     } else {
@@ -527,6 +531,7 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
         ui.heading("Settings");
         if ui
             .switch(&mut next.record_logs, "Record launch output")
+            .disabled(app.busy.is_some())
             .changed()
         {
             changed = true;
@@ -544,7 +549,7 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
                 .button("−")
                 .small()
                 .outline()
-                .disabled(next.scan.depth == 0)
+                .disabled(next.scan.depth == 0 || app.busy.is_some())
                 .clicked()
             {
                 next.scan.depth = next.scan.depth.saturating_sub(1);
@@ -555,7 +560,7 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
                 .button("+")
                 .small()
                 .outline()
-                .disabled(next.scan.depth >= MAX_DEPTH)
+                .disabled(next.scan.depth >= MAX_DEPTH || app.busy.is_some())
                 .clicked()
             {
                 next.scan.depth += 1;
@@ -566,7 +571,7 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
             .muted();
     });
 
-    if changed {
+    if changed && app.busy.is_none() {
         app.dispatch_message(
             Message::SavePreferences(next),
             MessageJob::Preferences,

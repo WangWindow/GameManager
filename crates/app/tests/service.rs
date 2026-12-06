@@ -908,3 +908,56 @@ fn named_prefix_deletion_rejects_references_and_removes_idle_prefixes() {
     assert_eq!(removed, "adventure");
     assert!(!prefix.exists());
 }
+
+#[test]
+fn a_running_wine_tool_blocks_prefix_deletion() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("data");
+    let prefix = root.join("wine-prefixes/alpha");
+    fs::create_dir_all(prefix.join("drive_c")).unwrap();
+    fs::write(prefix.join("system.reg"), "prefix").unwrap();
+    fake_umu(
+        &root,
+        r#"#!/bin/sh
+: > "$WINEPREFIX/tool-started"
+printf '%s\n' "$$" > "$WINEPREFIX/tool-pid"
+exec sleep 2
+"#,
+    );
+    let service = Service::new(root.clone());
+    let Event::WineToolStarted = service
+        .dispatch(Message::RunWineTool {
+            id: Some("alpha".into()),
+            program: None,
+        })
+        .unwrap()
+    else {
+        panic!("tool response expected");
+    };
+    let marker = prefix.join("tool-started");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !marker.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(marker.exists());
+
+    let error = service
+        .dispatch(Message::RemoveWinePrefix { id: "alpha".into() })
+        .unwrap_err();
+    assert!(error.to_string().contains("in use"), "{error}");
+    assert!(prefix.exists());
+
+    let pid: i32 = fs::read_to_string(prefix.join("tool-pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let _ = std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    service
+        .dispatch(Message::RemoveWinePrefix { id: "alpha".into() })
+        .unwrap();
+    assert!(!prefix.exists());
+}

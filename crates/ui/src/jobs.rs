@@ -165,4 +165,18 @@ mod tests {
         assert_eq!(id, 7);
         assert_eq!(bitmap.size(), (220, 124));
     }
+
+    #[test]
+    fn an_undecodable_cover_reports_failure_without_retrying() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("cover.png");
+        std::fs::write(&path, b"not a png").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        load_cover(9, path, tx, Waker::new(|| {}));
+        let job = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let Job::Cover(id, _, None) = job else {
+            panic!("decode failure expected");
+        };
+        assert_eq!(id, 9);
+    }
 }
