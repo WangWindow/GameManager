@@ -198,10 +198,10 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             }
                         });
                     ui.field("Cover")
-                        .description("Optional image; automatic cover otherwise.")
+                        .description("Optional image, or a Windows EXE to use its embedded icon.")
                         .children(|ui| {
                             ui.text_input(&mut form.cover_text)
-                                .placeholder("Optional")
+                                .placeholder("Optional image or .exe")
                                 .w_fill()
                                 .disabled(busy);
                             if ui.button("Browse…").small().disabled(busy).clicked() {
@@ -296,7 +296,12 @@ fn dialog_for(pick: PathPick) -> FileDialog {
     match pick {
         PathPick::Root => FileDialog::open_folder().title("Choose working directory"),
         PathPick::Entry => FileDialog::open_file().title("Choose game entry"),
-        PathPick::Cover => FileDialog::open_file().title("Choose cover image"),
+        PathPick::Cover => FileDialog::open_file()
+            .title("Choose a cover image or Windows EXE")
+            .filter(
+                "Images and Windows icons",
+                &["png", "jpg", "jpeg", "webp", "ico", "exe"],
+            ),
         PathPick::Command => FileDialog::open_file().title("Choose external command"),
     }
 }

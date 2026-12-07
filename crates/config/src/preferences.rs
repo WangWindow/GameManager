@@ -15,6 +15,28 @@ pub enum LibrarySort {
     Runner,
 }
 
+/// Size of the artwork cards in the library grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl CardSize {
+    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+        }
+    }
+}
+
 /// Durable application settings, including defaults for new scans.
 ///
 /// Older preference files from the previous UI toolkit still contain `theme`,
@@ -29,6 +51,8 @@ pub struct Preferences {
     pub scan: ScanOptions,
     /// Library ordering. Filtering is session-local.
     pub sort: LibrarySort,
+    /// Artwork card size in the library grid.
+    pub card_size: CardSize,
     /// Diagnostic log verbosity.
     pub log_level: Level,
     /// Draw the window title bar and controls in the application.
@@ -41,6 +65,7 @@ impl Default for Preferences {
             record_logs: true,
             scan: ScanOptions::default(),
             sort: LibrarySort::Title,
+            card_size: CardSize::Medium,
             log_level: Level::Info,
             custom_title_bar: true,
         }
@@ -59,6 +84,7 @@ mod tests {
         assert_eq!(preferences.scan.depth, 4);
         assert!(!preferences.scan.exclude.is_empty());
         assert_eq!(preferences.log_level, Level::Info);
+        assert_eq!(preferences.card_size, CardSize::Medium);
         assert!(preferences.custom_title_bar);
     }
 
@@ -67,6 +93,7 @@ mod tests {
         let preferences: Preferences = toml::from_str("record_logs = false\n").unwrap();
         assert_eq!(preferences.scan.depth, 4);
         assert_eq!(preferences.log_level, Level::Info);
+        assert_eq!(preferences.card_size, CardSize::Medium);
         assert!(preferences.custom_title_bar);
     }
 
@@ -94,6 +121,7 @@ mod serialization_tests {
                 preferred: gamemanager_core::RunnerKind::Nwjs,
             },
             sort: LibrarySort::Added,
+            card_size: CardSize::Large,
             log_level: Level::Trace,
             custom_title_bar: false,
         };

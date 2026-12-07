@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
 use gamemanager_api::{
-    Context, Event, GameDraft, LaunchOutcome, LaunchReport, Level, LibrarySort, Message,
+    CardSize, Context, Event, GameDraft, LaunchOutcome, LaunchReport, Level, LibrarySort, Message,
     OperationProgress, RunnerKind, ScanOptions, ScanRequest, ScanSelection,
 };
 use gamemanager_config::Preferences;
@@ -137,6 +137,7 @@ fn preferences_and_errors_round_trip() {
     let preferences = Preferences {
         record_logs: false,
         sort: LibrarySort::Runner,
+        card_size: CardSize::Large,
         log_level: Level::Debug,
         custom_title_bar: true,
         scan: ScanOptions {
@@ -810,6 +811,55 @@ fn explicit_cover_wins_over_package_icon_and_fallback() {
     assert_eq!(
         snapshot(&service).games[0].cover_image,
         Some(fs::canonicalize(&chosen).unwrap())
+    );
+}
+
+#[test]
+fn an_explicit_windows_executable_cover_uses_its_embedded_icon() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("game");
+    fs::create_dir(&root).unwrap();
+    let entry = root.join("Game.sh");
+    executable(&entry);
+    let source = root.join("IconSource.exe");
+    fs::write(&source, include_bytes!("fixtures/icon-resource.exe")).unwrap();
+
+    let service = Service::new(temp.path().join("data"));
+    let mut game = draft(&entry);
+    game.cover = Some(source.clone());
+    service.dispatch(Message::AddGame(game)).unwrap();
+
+    let snapshot = snapshot(&service);
+    let cover = snapshot.games[0].cover_image.clone().unwrap();
+    assert_ne!(cover, source);
+    assert_eq!(
+        cover.parent(),
+        Some(service.root().join("cache/exe-icons").as_path())
+    );
+    let ico = fs::read(&cover).unwrap();
+    assert_eq!(&ico[..6], &[0, 0, 1, 0, 1, 0]);
+}
+
+#[test]
+fn an_unsupported_explicit_cover_falls_back_to_discovery() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("game");
+    fs::create_dir(&root).unwrap();
+    let entry = root.join("Game.sh");
+    executable(&entry);
+    let fallback = root.join("cover.png");
+    fs::write(&fallback, "cover").unwrap();
+    let note = root.join("notes.txt");
+    fs::write(&note, "not an image").unwrap();
+
+    let service = Service::new(temp.path().join("data"));
+    let mut game = draft(&entry);
+    game.cover = Some(note);
+    service.dispatch(Message::AddGame(game)).unwrap();
+
+    assert_eq!(
+        snapshot(&service).games[0].cover_image,
+        Some(fs::canonicalize(fallback).unwrap())
     );
 }
 

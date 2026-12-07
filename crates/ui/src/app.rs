@@ -8,8 +8,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use cpui::{App, AppControl, Bitmap, IconName, Tone, Ui, Waker};
 
 use gamemanager_api::{
-    ApiError, Context, Event, LaunchExit, LibrarySort, Message, OperationProgress, ProfileSummary,
-    RunnerKind, Snapshot,
+    ApiError, CardSize, Context, Event, LaunchExit, LibrarySort, Message, OperationProgress,
+    ProfileSummary, RunnerKind, Snapshot,
 };
 
 use crate::chrome;
@@ -51,6 +51,15 @@ pub(crate) enum ManageTab {
     Settings,
 }
 
+/// Actions detected while drawing the top bars.
+#[derive(Default)]
+struct HeaderActions {
+    add: bool,
+    scan: bool,
+    refresh: bool,
+    preferences_changed: bool,
+}
+
 pub(crate) const MANAGE_TABS: [(ManageTab, &str); 5] = [
     (ManageTab::Components, "Components"),
     (ManageTab::Python, "Python"),
@@ -70,7 +79,8 @@ pub(crate) struct GameManager {
     pub(crate) manage: ManageTab,
     pub(crate) search: String,
     pub(crate) sort: LibrarySort,
-    pub(crate) sort_loaded: bool,
+    pub(crate) card_size: CardSize,
+    pub(crate) preferences_loaded: bool,
     pub(crate) busy: Option<String>,
     pub(crate) progress: Option<OperationProgress>,
     pub(crate) status: String,
@@ -87,6 +97,8 @@ pub(crate) struct GameManager {
     pub(crate) covers: HashMap<u64, (PathBuf, Bitmap)>,
     pub(crate) cover_pending: HashMap<u64, PathBuf>,
     pub(crate) cover_active: usize,
+    /// Card under the pointer last frame, for the hover actions overlay.
+    pub(crate) hovered_game: Option<u64>,
     pub(crate) profiles: Option<Vec<ProfileSummary>>,
     pub(crate) profiles_loading: bool,
     pub(crate) profiles_error: Option<String>,
@@ -116,7 +128,8 @@ impl GameManager {
             manage: ManageTab::Components,
             search: String::new(),
             sort: LibrarySort::Title,
-            sort_loaded: false,
+            card_size: CardSize::Medium,
+            preferences_loaded: false,
             busy: None,
             progress: None,
             status: String::new(),
@@ -132,6 +145,7 @@ impl GameManager {
             covers: HashMap::new(),
             cover_pending: HashMap::new(),
             cover_active: 0,
+            hovered_game: None,
             profiles: None,
             profiles_loading: false,
             profiles_error: None,
@@ -158,7 +172,8 @@ impl GameManager {
         app.custom_title_bar = custom_title_bar;
         if let Some(snapshot) = snapshot {
             app.sort = snapshot.preferences.sort;
-            app.sort_loaded = true;
+            app.card_size = snapshot.preferences.card_size;
+            app.preferences_loaded = true;
             app.snapshot = Some(snapshot);
         }
         app
@@ -178,9 +193,10 @@ impl GameManager {
                 self.progress = None;
                 match result {
                     Ok(snapshot) => {
-                        if !self.sort_loaded {
+                        if !self.preferences_loaded {
                             self.sort = snapshot.preferences.sort;
-                            self.sort_loaded = true;
+                            self.card_size = snapshot.preferences.card_size;
+                            self.preferences_loaded = true;
                         }
                         let ids: std::collections::HashSet<u64> =
                             snapshot.games.iter().map(|game| game.id).collect();
@@ -579,15 +595,12 @@ impl GameManager {
         }
     }
 
-    fn header(&mut self, ui: &mut Ui<'_>) -> (bool, bool, bool, bool) {
+    fn header(&mut self, ui: &mut Ui<'_>) -> HeaderActions {
         let busy = self.busy.is_some();
         let library = self.view == View::Library;
         let custom_title_bar = self.custom_title_bar;
         let theme = ui.theme();
-        let mut add = false;
-        let mut scan = false;
-        let mut refresh = false;
-        let mut sort_changed = false;
+        let mut actions = HeaderActions::default();
         ui.row()
             .w_fill()
             .h(TOP_BAR_HEIGHT)
@@ -615,7 +628,7 @@ impl GameManager {
                         .disabled(busy)
                         .clicked()
                     {
-                        add = true;
+                        actions.add = true;
                     }
                     if ui
                         .button("Scan")
@@ -625,7 +638,7 @@ impl GameManager {
                         .disabled(busy)
                         .clicked()
                     {
-                        scan = true;
+                        actions.scan = true;
                     }
                 }
                 if ui
@@ -638,7 +651,7 @@ impl GameManager {
                     .disabled(busy)
                     .clicked()
                 {
-                    refresh = true;
+                    actions.refresh = true;
                 }
                 if custom_title_bar {
                     ui.container(cpui::Style::default().w(1).h(20).bg(theme.border));
@@ -656,8 +669,22 @@ impl GameManager {
                     ui.text_input(&mut self.search)
                         .icon(IconName::Search)
                         .placeholder("Search games")
-                        .w(320);
+                        .w(280);
                     ui.spacer();
+                    let previous_size = self.card_size;
+                    ui.row().disabled(busy).children(|ui| {
+                        ui.segmented(&mut self.card_size)
+                            .small()
+                            .aria_label("Card size")
+                            .children(|group| {
+                                for size in CardSize::ALL {
+                                    group.item(size, size.label());
+                                }
+                            });
+                    });
+                    if self.card_size != previous_size {
+                        actions.preferences_changed = true;
+                    }
                     ui.text("Sort").text_sm().muted();
                     if ui
                         .select(&mut self.sort, &SORTS)
@@ -665,13 +692,13 @@ impl GameManager {
                         .disabled(busy)
                         .changed()
                     {
-                        sort_changed = true;
+                        actions.preferences_changed = true;
                     }
                 } else {
                     ui.tabs(&mut self.manage, &MANAGE_TABS).line();
                 }
             });
-        (add, scan, refresh, sort_changed)
+        actions
     }
 
     fn status_bar(&mut self, ui: &mut Ui<'_>) {
@@ -708,7 +735,7 @@ impl GameManager {
     }
 
     fn shell(&mut self, ui: &mut Ui<'_>) {
-        let (add, scan, refresh, sort_changed) = self.header(ui);
+        let actions = self.header(ui);
         dialogs::feedback_card(self, ui);
         ui.column()
             .w_fill()
@@ -718,13 +745,14 @@ impl GameManager {
                 View::Manage => settings::manage(self, ui),
             });
         self.status_bar(ui);
-        if add {
+        if actions.add {
             self.open_editor(ui, None);
         }
-        if scan {
+        if actions.scan {
             self.open_scan(ui);
         }
-        if sort_changed
+        if actions.preferences_changed
+            && self.busy.is_none()
             && let Some(preferences) = self
                 .snapshot
                 .as_ref()
@@ -732,13 +760,14 @@ impl GameManager {
         {
             let mut preferences = preferences;
             preferences.sort = self.sort;
+            preferences.card_size = self.card_size;
             self.dispatch_message(
                 Message::SavePreferences(preferences),
                 MessageJob::Preferences,
                 "Saving preferences…",
             );
         }
-        if refresh {
+        if actions.refresh {
             self.load_snapshot();
         }
     }
@@ -893,11 +922,54 @@ mod render_tests {
             1,
             (
                 PathBuf::from("/games/Example/cover.png"),
-                Bitmap::from_rgba(220, 124, vec![0x33; 220 * 124 * 4]).unwrap(),
+                Bitmap::from_rgba(480, 640, vec![0x33; 480 * 640 * 4]).unwrap(),
             ),
         );
         let (target, _) = render(app);
         if let Ok(path) = std::env::var("CPUI_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+
+    struct WithHover(GameManager, u64);
+
+    impl App for WithHover {
+        fn update(&mut self, app: &mut AppControl<'_>) {
+            self.0.update(app);
+        }
+
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.0.hovered_game = Some(self.1);
+            self.0.ui(ui);
+        }
+    }
+
+    #[test]
+    fn library_card_sizes_render_offscreen() {
+        for (size, variable) in [
+            (CardSize::Small, "CPUI_SMALL_SNAPSHOT"),
+            (CardSize::Large, "CPUI_LARGE_SNAPSHOT"),
+        ] {
+            let mut app = GameManager::new(Arc::new(UnusedContext));
+            app.snapshot = Some(snapshot());
+            app.card_size = size;
+            let (target, _) = render(app);
+            if let Ok(path) = std::env::var(variable) {
+                write_ppm(&target, &path);
+            }
+        }
+    }
+
+    #[test]
+    fn library_hover_actions_render_offscreen() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(snapshot());
+        let mut app = WithHover(app, 1);
+        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
+        let mut context = cpui::Context::new(cpui::Theme::dark());
+        context.frame(&mut target, &mut app);
+        context.frame(&mut target, &mut app);
+        if let Ok(path) = std::env::var("CPUI_HOVER_SNAPSHOT") {
             write_ppm(&target, &path);
         }
     }
@@ -1084,7 +1156,7 @@ mod state_tests {
         snapshot.preferences.sort = LibrarySort::Runner;
         let app = GameManager::with_initial(Arc::new(UnusedContext), Some(snapshot), true);
         assert!(app.custom_title_bar);
-        assert!(app.sort_loaded);
+        assert!(app.preferences_loaded);
         assert_eq!(app.sort, LibrarySort::Runner);
         assert!(app.snapshot.is_some());
     }

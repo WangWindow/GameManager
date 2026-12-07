@@ -1,9 +1,10 @@
 # UI design system
 
-The desktop is built on CPUI. Its spacing, layout and component grammar follow a
-reference study of [winc](https://github.com/DEEIX-AI/Winc) at commit
-`5fac00c`. winc is GPL-3.0; only its layout ideas and proportions were studied.
-No winc code is copied, and all widgets remain CPUI widgets.
+The desktop is built on CPUI. Its spacing, layout and component grammar follow
+reference studies of [winc](https://github.com/DEEIX-AI/Winc) at commit
+`5fac00c` and [Playnite](https://github.com/JosefNemec/Playnite) at commit
+`4673c9e`. winc is GPL-3.0 and Playnite is MIT; only layout and interaction
+ideas were studied. No source is copied, and all widgets remain CPUI widgets.
 
 ## Principles
 
@@ -47,9 +48,12 @@ labels are `text_sm().muted()` and sit above a card, not inside it.
   small buttons; Refresh is an icon-only ghost button with a tooltip; window
   controls are separated by a 1px rule and appear only with the app-drawn title
   bar.
-- **Library:** 240×248 artwork cards, 136px cover, 12px grid gap, bottom-aligned
-  action row. Play or Set up is the filled action; Edit/Log/Remove are 24px
-  icon-only ghost buttons with tooltips.
+- **Library:** Playnite-inspired portrait cards with a 3:4 cover, the runner
+  badge over the cover, and the game name centered beneath it. Hover darkens
+  the cover and reveals Play or Set up plus Edit, Log, and Remove; double-click
+  also launches. Card size is a persisted Small/Medium/Large choice in both the
+  library header and **Manage > Settings > Library**. The grid gap is 12px and
+  the final add tile follows the same card metrics.
 - **Management:** page title and description, then grouped cards with rows and
   separators. Secondary actions are small outline or ghost buttons.
 - **Settings:** label-and-control rows. A switch carries the accessible name
@@ -62,6 +66,6 @@ labels are `text_sm().muted()` and sit above a card, not inside it.
 
 Theme and widget-style choices from the previous UI toolkit were removed. The
 remaining preferences are launch logging, log level, scan defaults, library
-sort, and the app-drawn title bar. Existing `library.toml` files containing the
-removed `theme`, `style`, `view`, or `compact_grid` keys still load: those keys
-are ignored.
+sort and card size, and the app-drawn title bar. Existing `library.toml` files
+containing the removed `theme`, `style`, `view`, or `compact_grid` keys still
+load: those keys are ignored.

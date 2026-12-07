@@ -126,7 +126,7 @@ pub(crate) fn load_cover(id: u64, path: std::path::PathBuf, tx: Sender<Job>, wak
     std::thread::spawn(move || {
         let bitmap = image::open(&path).ok().and_then(|image| {
             let (width, height) = (image.width(), image.height());
-            let target = 220.0 / 124.0;
+            let target = 3.0 / 4.0;
             let (crop_w, crop_h) = if width as f32 / height as f32 > target {
                 ((height as f32 * target) as u32, height)
             } else {
@@ -136,9 +136,9 @@ pub(crate) fn load_cover(id: u64, path: std::path::PathBuf, tx: Sender<Job>, wak
             let top = (height - crop_h) / 2;
             let cropped = image.crop_imm(left, top, crop_w, crop_h);
             let resized = cropped
-                .resize_exact(220, 124, image::imageops::FilterType::Triangle)
+                .resize_exact(480, 640, image::imageops::FilterType::Triangle)
                 .to_rgba8();
-            Bitmap::from_rgba(220, 124, resized.into_raw())
+            Bitmap::from_rgba(480, 640, resized.into_raw())
         });
         let _ = tx.send(Job::Cover(id, path, bitmap));
         waker.wake();
@@ -163,7 +163,7 @@ mod tests {
             panic!("decoded cover expected");
         };
         assert_eq!(id, 7);
-        assert_eq!(bitmap.size(), (220, 124));
+        assert_eq!(bitmap.size(), (480, 640));
     }
 
     #[test]

@@ -163,8 +163,8 @@ Older per-game `profiles/<id>/wine` directories are not migrated or deleted.
 - `$XDG_DATA_HOME/io.choco.gamemanager/logs/gamemanager.log` — diagnostics.
   `GAMEMANAGER_LOG` overrides the level, `GAMEMANAGER_LOG_STDERR=1` mirrors it.
 
-`Preferences` includes runner-output logging, default library sort, scan
-defaults, log level, and the app-drawn title bar choice. Older files
+`Preferences` includes runner-output logging, default library sort and card
+size, scan defaults, log level, and the app-drawn title bar choice. Older files
 deserialize with defaults for missing fields; removed theme/style/view keys from
 the previous UI toolkit are ignored rather than rejecting the document.
 
@@ -236,8 +236,9 @@ system appearance. Spacing and component structure follow
 
 - one 40px top bar that doubles as the title bar, a 40px search/tab row, and a
   26px status bar;
-- library page with Refresh, Add game, Scan, search, sort, a virtualized card
-  grid, and a status bar;
+- library page with Refresh, Add game, Scan, search, sort, a virtualized
+  Playnite-inspired portrait card grid with adjustable card size, hover
+  actions, and a status bar;
 - launch results distinguish a running process, a wrapper handoff, an early
   exit, and an unconfirmed start; a failure card offers the recorded log and
   entry relocation;
@@ -249,15 +250,17 @@ system appearance. Spacing and component structure follow
   Winecfg, run a program, delete), managed Python, profiles, maintenance
   paths/log actions, and general preferences. Each page has the same header,
   section labels, and grouped-card rows;
-- library cards show covers decoded and cropped on a worker thread; the card
-  grid is virtualized by rows. Each card offers Play or Set up, Edit, Remove,
-  and Log, with Setup needed marked on the card.
+- library cards show 3:4 covers decoded and cropped on a worker thread; the card
+  grid is virtualized by rows. Hovering a card reveals Play or Set up, Edit,
+  Remove, and Log; double-click launches. Setup needed and the runner are marked
+  on the cover.
 - the application-drawn title bar has drag, minimize, maximize/restore, and
   close controls; system decorations remain available as a preference.
   CPUI's default themes are used and there is no project-owned widget crate.
-  The artwork-card library follows the Bottles layout. Spacing, grouped rows
-  and the app-drawn chrome follow the winc study in [`ui-design.md`](ui-design.md),
-  reimplemented with CPUI widgets rather than copied from either project.
+  The artwork-card library follows the Bottles layout with Playnite's
+  cover-first cards and hover controls. Spacing, grouped rows and the app-drawn
+  chrome follow the studies in [`ui-design.md`](ui-design.md), reimplemented
+  with CPUI widgets rather than copied from those projects.
 
 Application contract tests live in `crates/app/tests/{library,scan,service}.rs`.
 Runner and component contract tests live in `crates/plugin/tests/`. Tests that

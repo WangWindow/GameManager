@@ -4,7 +4,7 @@ use std::path::Path;
 
 use cpui::{FileDialog, FileDialogOutcome, IconName, Ui};
 
-use gamemanager_api::{Level, MAX_DEPTH, Message};
+use gamemanager_api::{CardSize, Level, MAX_DEPTH, Message};
 
 use crate::app::{GameManager, ManageTab};
 use crate::design::{
@@ -650,8 +650,33 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
         page_header(
             ui,
             "Settings",
-            "Preferences for launching, scanning, and the application window.",
+            "Preferences for the library, launching, scanning, and the application window.",
         );
+
+        section_label(ui, "Library");
+        ui.card().children(|ui| {
+            setting_row(
+                ui,
+                "Card size",
+                Some("Artwork size in the library grid, also adjustable from the library header."),
+                |ui| {
+                    ui.row().disabled(busy).children(|ui| {
+                        if ui
+                            .segmented(&mut next.card_size)
+                            .small()
+                            .aria_label("Card size")
+                            .children(|group| {
+                                for size in CardSize::ALL {
+                                    group.item(size, size.label());
+                                }
+                            })
+                        {
+                            changed = true;
+                        }
+                    });
+                },
+            );
+        });
 
         section_label(ui, "Launch");
         ui.card().children(|ui| {
