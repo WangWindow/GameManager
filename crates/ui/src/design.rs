@@ -4,9 +4,13 @@
 //! bar, a single navigation row, grouped cards, a quiet status bar, and a small
 //! set of gaps. Sizes are logical pixels; text and control heights still come
 //! from CPUI's theme so system text scaling keeps working.
+//!
+//! Controls use two intentional CPUI size tiers: compact 24-pixel icon actions
+//! in headers and dense lists, and the default 32-pixel controls in form and
+//! setting rows. A row reserves the medium height so selects, switches and
+//! steppers share one optical baseline.
 
-use cpui::{CursorIcon, IconName, Style, Ui};
-use gamemanager_api::{MAX_CARD_WIDTH, MIN_CARD_WIDTH};
+use cpui::{Button, Element, IconName, Ui};
 
 /// Horizontal window inset for the top bar, navigation row, page body and
 /// status bar.
@@ -27,85 +31,42 @@ pub(crate) const ROW_GAP: f32 = 8.0;
 pub(crate) const CONTROL_GAP: f32 = 4.0;
 /// Vertical padding inside a row in a grouped card.
 pub(crate) const ROW_PADDING_Y: f32 = 6.0;
+/// Width of the label column in the editor's field rows.
+pub(crate) const FORM_LABEL_WIDTH: f32 = 128.0;
+/// Minimum height of a setting row with a title and one description line.
+pub(crate) const SETTING_ROW_HEIGHT: f32 = 54.0;
 
-/// Draws the library card-size slider without a filled progress track.
+/// A compact icon action: the label is the accessible name and is not drawn.
 ///
-/// The slider snaps to 32-pixel levels; the thumb is drawn separately so the
-/// track stays neutral. Returns whether the user changed the value.
-pub(crate) fn card_size_slider(ui: &mut Ui<'_>, value: &mut u16, disabled: bool) -> bool {
-    const WIDTH: f32 = 180.0;
-    const THUMB: f32 = 16.0;
-    *value = (*value).clamp(MIN_CARD_WIDTH, MAX_CARD_WIDTH);
-    let theme = ui.theme();
-    let mut slider_theme = theme;
-    slider_theme.accent = theme.accent.alpha(0.0);
-    let mut changed = false;
-    ui.stack().w(WIDTH).h(THUMB).items_center().children(|ui| {
-        changed = ui.with_theme(slider_theme, |ui| {
-            ui.slider(value, MIN_CARD_WIDTH..=MAX_CARD_WIDTH)
-                .step(32)
-                .w(WIDTH)
-                .disabled(disabled)
-                .changed()
-        });
-        let fraction =
-            f32::from(*value - MIN_CARD_WIDTH) / f32::from(MAX_CARD_WIDTH - MIN_CARD_WIDTH);
-        let x = fraction * (WIDTH - THUMB);
-        let color = if disabled {
-            theme.border_strong
-        } else {
-            theme.accent
-        };
-        ui.container(
-            Style::default()
-                .w(THUMB)
-                .h(THUMB)
-                .rounded(THUMB / 2.0)
-                .bg(color)
-                .offset(x, 0.0),
-        )
-        .children(|_| {});
-    });
-    changed
+/// Use this in headers and dense rows, where a word would crowd the content.
+/// Every icon-only action must carry a concrete hover label.
+pub(crate) fn compact_icon_button<'u, 'a>(
+    ui: &'u mut Ui<'a>,
+    icon: IconName,
+    name: &str,
+) -> Element<'u, 'a, Button> {
+    ui.button(name)
+        .icon(icon)
+        .small()
+        .icon_only()
+        .aria_label(name)
+        .tooltip(name)
 }
 
-/// Draws one sidebar navigation row and reports whether it was clicked.
-pub(crate) fn nav_item(ui: &mut Ui<'_>, icon: IconName, label: &str, selected: bool) -> bool {
-    let theme = ui.theme();
-    let background = if selected {
-        theme.secondary
-    } else {
-        theme.background.alpha(0.0)
-    };
-    let style = Style::row()
-        .w_fill()
-        .h(34)
-        .items_center()
-        .gap(10)
-        .px(10)
-        .rounded(theme.radius)
-        .bg(background);
-    let (_, response) = ui
-        .container(style)
-        .hover(|style| {
-            style.bg(if selected {
-                theme.secondary
-            } else {
-                theme.muted
-            })
-        })
-        .children_with_response(|ui| {
-            ui.icon(icon).text_color(if selected {
-                theme.foreground
-            } else {
-                theme.muted_foreground
-            });
-            ui.text(label);
-        });
-    if response.hovered() {
-        ui.set_cursor(CursorIcon::Pointer);
-    }
-    response.clicked()
+/// An icon action at the default control height, for a field or setting row.
+///
+/// It aligns with text inputs and selects, and keeps the same accessible name
+/// and hover label contract as [`compact_icon_button`].
+pub(crate) fn control_icon_button<'u, 'a>(
+    ui: &'u mut Ui<'a>,
+    icon: IconName,
+    name: &str,
+) -> Element<'u, 'a, Button> {
+    ui.button(name)
+        .icon(icon)
+        .icon_only()
+        .aria_label(name)
+        .tooltip(name)
 }
 
 /// Draws a `Parent > Current` breadcrumb with a one-line description.
@@ -131,29 +92,61 @@ pub(crate) fn section_label(ui: &mut Ui<'_>, text: &str) {
 }
 
 /// Draws a label-and-control row, with the control aligned to the right.
+///
+/// The control rail reserves CPUI's medium control height, so a select, a
+/// stepper and a switch sit on one baseline even though their own heights
+/// differ.
 pub(crate) fn setting_row(
     ui: &mut Ui<'_>,
     title: &str,
     description: Option<&str>,
     control: impl FnOnce(&mut Ui<'_>),
 ) {
+    let control_height = ui.theme().control_height;
     ui.row()
         .w_fill()
-        .min_h(54)
+        .min_h(SETTING_ROW_HEIGHT)
         .items_center()
         .gap(ROW_GAP)
         .children(|ui| {
-            ui.column().gap(2).w_fill().self_center().children(|ui| {
+            ui.column().gap(2).w_fill().children(|ui| {
                 ui.text(title);
                 if let Some(description) = description {
                     ui.text(description).text_sm().muted();
                 }
             });
             ui.row()
-                .w_fill()
-                .min_h(32)
+                .h(control_height)
                 .items_center()
                 .justify_end()
+                .gap(ROW_GAP)
                 .children(control);
+        });
+}
+
+/// Draws a labelled field whose description is a tooltip instead of a second
+/// visible line.
+///
+/// The editor is dense, so the label column is fixed and every control starts
+/// on the same vertical edge.
+pub(crate) fn field_row(
+    ui: &mut Ui<'_>,
+    label: &str,
+    description: Option<&str>,
+    control: impl FnOnce(&mut Ui<'_>),
+) {
+    ui.row()
+        .w_fill()
+        .items_center()
+        .gap(ROW_GAP)
+        .py(ROW_PADDING_Y)
+        .children(|ui| {
+            ui.column().w(FORM_LABEL_WIDTH).children(|ui| {
+                let label = ui.text(label);
+                if let Some(description) = description {
+                    label.tooltip(description);
+                }
+            });
+            ui.column().w_fill().gap(CONTROL_GAP).children(control);
         });
 }

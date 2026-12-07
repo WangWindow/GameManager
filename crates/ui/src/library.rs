@@ -2,13 +2,17 @@
 
 use cpui::{Align, Bitmap, Color, CursorIcon, IconName, Style, Ui};
 
-use gamemanager_api::{GameSummary, LibrarySort};
+use gamemanager_api::{GameSummary, LibrarySort, LibraryView};
 
 use crate::app::GameManager;
-use crate::design::{CONTROL_GAP, PAGE_PADDING, ROW_GAP, SECTION_GAP};
+use crate::design::{CONTROL_GAP, PAGE_PADDING, ROW_GAP, SECTION_GAP, compact_icon_button};
 
 const GAP: f32 = SECTION_GAP;
-const CARD_PADDING: f32 = 12.0;
+const CARD_WIDTH: f32 = 144.0;
+const CARD_PADDING: f32 = 8.0;
+const LIST_ROW_HEIGHT: f32 = 68.0;
+const LIST_COVER_WIDTH: f32 = 36.0;
+const LIST_COVER_HEIGHT: f32 = 48.0;
 
 #[derive(Clone, Copy)]
 struct CardMetrics {
@@ -26,15 +30,13 @@ struct CardView {
     busy: bool,
 }
 
-fn card_metrics(card_width: u16) -> CardMetrics {
-    // Portrait covers, like Playnite's grid. The decoded cover is 3:4.
-    let width = f32::from(card_width.clamp(
-        gamemanager_api::MIN_CARD_WIDTH,
-        gamemanager_api::MAX_CARD_WIDTH,
-    ));
-    let cover_width = width - 2.0 * CARD_PADDING;
+fn card_metrics() -> CardMetrics {
+    // Keep the outer card steady as the window changes; only the column count
+    // responds. Artwork stays 3:4, with just enough padding for a quiet frame.
+    let width = CARD_WIDTH;
+    let cover_width = width - 2.0 * CARD_PADDING - 2.0;
     let cover_height = (cover_width * 4.0 / 3.0).round();
-    let title_and_padding = 2.0 * CARD_PADDING + 20.0 + 8.0;
+    let title_and_padding = 2.0 * CARD_PADDING + 20.0 + 8.0 + 2.0;
     CardMetrics {
         width,
         height: cover_height + title_and_padding,
@@ -43,7 +45,13 @@ fn card_metrics(card_width: u16) -> CardMetrics {
     }
 }
 
-/// Shows the library as a responsive card grid with a final add tile.
+fn card_columns(window_width: f32) -> usize {
+    ((window_width - 2.0 * PAGE_PADDING + GAP) / (CARD_WIDTH + GAP))
+        .floor()
+        .max(1.0) as usize
+}
+
+/// Shows the library in a fixed-size card grid or a compact virtualized list.
 pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
     let theme = ui.theme();
     let busy = app.busy.is_some();
@@ -56,11 +64,7 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
         return;
     };
     let indices = visible_indices(snapshot, &app.search, app.sort);
-    let mut card_width = app.card_width.clamp(
-        gamemanager_api::MIN_CARD_WIDTH,
-        gamemanager_api::MAX_CARD_WIDTH,
-    );
-    let metrics = card_metrics(card_width);
+    let metrics = card_metrics();
     let covers = &app.covers;
     let hovered_game = app.hovered_game;
     let mut next_hovered = None;
@@ -69,7 +73,6 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut play = None;
     let mut edit = None;
     let mut setup = false;
-    let mut card_width_changed = false;
 
     ui.column()
         .w_fill()
@@ -86,93 +89,111 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                 });
             }
 
-            let width = ui.window_size().0;
-            let columns = ((width - 2.0 * PAGE_PADDING + GAP) / (metrics.width + GAP))
-                .floor()
-                .clamp(1.0, 6.0) as usize;
-            let cells = indices.len() + 1;
-            let rows = cells.div_ceil(columns);
-            ui.list(rows)
-                .row_height(metrics.height)
-                .fill()
-                .show(|ui, row| {
-                    ui.row().w_fill().gap(GAP).items_start().children(|ui| {
-                        for column in 0..columns {
-                            let position = row * columns + column;
-                            if position == 0 {
-                                let style = Style::column()
-                                    .w(metrics.width)
-                                    .h(metrics.height)
-                                    .bg(theme.surface)
-                                    .border(1, theme.border)
-                                    .rounded(theme.radius_lg)
-                                    .shadow(12, 2, theme.shadow)
-                                    .justify_center()
-                                    .items_center();
-                                let (_, response) = ui
-                                    .container(style)
-                                    .hover(|style| style.border(1, theme.border_strong))
-                                    .children_with_response(|ui| {
-                                        ui.icon(IconName::Plus)
-                                            .size(36.0)
-                                            .text_color(theme.muted_foreground);
-                                    });
-                                if response.hovered() {
-                                    ui.set_cursor(CursorIcon::Pointer);
-                                }
-                                if response.clicked() {
-                                    add = true;
-                                }
-                            } else if let Some(&game_index) = indices.get(position - 1) {
-                                let game = &snapshot.games[game_index];
-                                ui.key(game.id, |ui| {
-                                    let hovered = card(
-                                        ui,
-                                        game,
-                                        CardView {
-                                            theme,
-                                            metrics,
-                                            hovered: hovered_game == Some(game.id),
-                                            busy,
-                                        },
-                                        covers
-                                            .get(&game.id)
-                                            .filter(|(path, _)| {
-                                                game.cover_image.as_deref() == Some(path.as_path())
-                                            })
-                                            .map(|(_, bitmap)| bitmap),
-                                        |action| match action {
-                                            Action::Play => play = Some(game.id),
-                                            Action::Edit => edit = Some(game.id),
-                                            Action::Setup => setup = true,
-                                        },
-                                    );
-                                    if hovered {
-                                        next_hovered = Some(game.id);
+            match app.library_view {
+                LibraryView::Cards => {
+                    let columns = card_columns(ui.window_size().0);
+                    let rows = (indices.len() + 1).div_ceil(columns);
+                    ui.key("library-cards", |ui| {
+                        ui.list(rows)
+                            .row_height(metrics.height)
+                            .fill()
+                            .show(|ui, row| {
+                                ui.row().w_fill().gap(GAP).items_start().children(|ui| {
+                                    for column in 0..columns {
+                                        let position = row * columns + column;
+                                        if position == 0 {
+                                            let style = Style::column()
+                                                .w(metrics.width)
+                                                .h(metrics.height)
+                                                .bg(theme.surface)
+                                                .border(1, theme.border)
+                                                .rounded(theme.radius_lg)
+                                                .shadow(12, 2, theme.shadow)
+                                                .justify_center()
+                                                .items_center();
+                                            let (_, response) = ui
+                                                .container(style)
+                                                .hover(|style| style.border(1, theme.border_strong))
+                                                .disabled(busy)
+                                                .children_with_response(|ui| {
+                                                    ui.icon(IconName::Plus)
+                                                        .size(36.0)
+                                                        .text_color(theme.muted_foreground);
+                                                });
+                                            if response.hovered() {
+                                                ui.set_cursor(CursorIcon::Pointer);
+                                            }
+                                            if response.clicked() {
+                                                add = true;
+                                            }
+                                        } else if let Some(&game_index) = indices.get(position - 1)
+                                        {
+                                            let game = &snapshot.games[game_index];
+                                            ui.key(game.id, |ui| {
+                                                let hovered = card(
+                                                    ui,
+                                                    game,
+                                                    CardView {
+                                                        theme,
+                                                        metrics,
+                                                        hovered: hovered_game == Some(game.id),
+                                                        busy,
+                                                    },
+                                                    covers
+                                                        .get(&game.id)
+                                                        .filter(|(path, _)| {
+                                                            game.cover_image.as_deref()
+                                                                == Some(path.as_path())
+                                                        })
+                                                        .map(|(_, bitmap)| bitmap),
+                                                    |action| match action {
+                                                        Action::Play => play = Some(game.id),
+                                                        Action::Edit => edit = Some(game.id),
+                                                        Action::Setup => setup = true,
+                                                    },
+                                                );
+                                                if hovered {
+                                                    next_hovered = Some(game.id);
+                                                }
+                                            });
+                                        }
                                     }
                                 });
-                            }
-                        }
+                            });
                     });
-                });
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(ROW_GAP)
-                .children(|ui| {
-                    ui.text("Card size").text_sm().muted();
-                    if crate::design::card_size_slider(ui, &mut card_width, busy) {
-                        card_width_changed = true;
-                    }
-                    ui.text(format!("{card_width} px")).text_sm().muted();
-                });
+                }
+                LibraryView::List if indices.is_empty() => {
+                    ui.text("No games found. Add a game or adjust your search.")
+                        .text_sm()
+                        .muted();
+                }
+                LibraryView::List => {
+                    ui.key("library-list", |ui| {
+                        ui.list(indices.len())
+                            .row_height(LIST_ROW_HEIGHT)
+                            .fill()
+                            .show(|ui, row| {
+                                let game = &snapshot.games[indices[row]];
+                                let cover = covers
+                                    .get(&game.id)
+                                    .filter(|(path, _)| {
+                                        game.cover_image.as_deref() == Some(path.as_path())
+                                    })
+                                    .map(|(_, bitmap)| bitmap);
+                                ui.key(game.id, |ui| {
+                                    game_row(ui, game, cover, theme, busy, |action| match action {
+                                        Action::Play => play = Some(game.id),
+                                        Action::Edit => edit = Some(game.id),
+                                        Action::Setup => setup = true,
+                                    });
+                                });
+                            });
+                    });
+                }
+            }
         });
 
     app.hovered_game = next_hovered;
-    app.card_width = card_width;
-    if card_width_changed {
-        app.save_preferences();
-    }
 
     if let Some(id) = play {
         app.start_launch(id);
@@ -190,6 +211,94 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
     if retry {
         app.load_snapshot();
     }
+}
+
+fn game_row(
+    ui: &mut Ui<'_>,
+    game: &GameSummary,
+    cover: Option<&Bitmap>,
+    theme: cpui::Theme,
+    busy: bool,
+    mut on: impl FnMut(Action),
+) {
+    let row = ui
+        .container(
+            Style::row()
+                .w_fill()
+                .h(LIST_ROW_HEIGHT)
+                .px(10)
+                .gap(ROW_GAP)
+                .items_center()
+                .bg(theme.surface)
+                .border(1, theme.border)
+                .rounded(theme.radius),
+        )
+        .hover(|style| style.border(1, theme.border_strong));
+    row.children(|ui| {
+        ui.stack()
+            .w(LIST_COVER_WIDTH)
+            .h(LIST_COVER_HEIGHT)
+            .children(|ui| {
+                if let Some(bitmap) = cover {
+                    ui.image(bitmap).size(LIST_COVER_WIDTH, LIST_COVER_HEIGHT);
+                } else {
+                    ui.container(
+                        Style::default()
+                            .w_fill()
+                            .h_fill()
+                            .bg(theme.muted)
+                            .rounded(theme.radius_sm)
+                            .justify_center()
+                            .items_center(),
+                    )
+                    .children(|ui| {
+                        ui.text(initials(&game.title)).text_size(16.0).muted();
+                    });
+                }
+            });
+
+        ui.column().w_fill().gap(4).children(|ui| {
+            ui.text(&game.title).font_semibold().truncate().w_fill();
+            ui.row().items_center().gap(CONTROL_GAP).children(|ui| {
+                ui.badge(game.runner.label());
+                if game.needs_setup {
+                    ui.badge("Setup needed").warning().icon(IconName::Warning);
+                }
+            });
+        });
+
+        ui.row().items_center().gap(CONTROL_GAP).children(|ui| {
+            let primary_name = if game.needs_setup {
+                format!("Set up {}", game.title)
+            } else {
+                format!("Play {}", game.title)
+            };
+            let primary_icon = if game.needs_setup {
+                IconName::Gear
+            } else {
+                IconName::Play
+            };
+            if compact_icon_button(ui, primary_icon, &primary_name)
+                .primary()
+                .disabled(busy)
+                .clicked()
+            {
+                on(if game.needs_setup {
+                    Action::Setup
+                } else {
+                    Action::Play
+                });
+            }
+            let edit_name = format!("Edit {}", game.title);
+            if compact_icon_button(ui, IconName::Edit, &edit_name)
+                .ghost()
+                .disabled(busy)
+                .clicked()
+            {
+                on(Action::Edit);
+            }
+        });
+    });
 }
 
 enum Action {
@@ -273,37 +382,27 @@ fn card(
                 .children(|ui| {
                     ui.row().gap(CONTROL_GAP).children(|ui| {
                         if game.needs_setup {
-                            if ui
-                                .button("Set up")
-                                .small()
-                                .icon(IconName::Gear)
+                            let name = format!("Set up {}", game.title);
+                            if compact_icon_button(ui, IconName::Gear, &name)
                                 .primary()
-                                .icon_only()
-                                .tooltip("Set up")
                                 .disabled(busy)
                                 .clicked()
                             {
                                 on(Action::Setup);
                             }
-                        } else if ui
-                            .button("Play")
-                            .small()
-                            .icon(IconName::Play)
-                            .primary()
-                            .icon_only()
-                            .tooltip("Play")
-                            .disabled(busy)
-                            .clicked()
-                        {
-                            on(Action::Play);
+                        } else {
+                            let name = format!("Play {}", game.title);
+                            if compact_icon_button(ui, IconName::Play, &name)
+                                .primary()
+                                .disabled(busy)
+                                .clicked()
+                            {
+                                on(Action::Play);
+                            }
                         }
-                        if ui
-                            .button("Edit")
-                            .small()
+                        let name = format!("Edit {}", game.title);
+                        if compact_icon_button(ui, IconName::Edit, &name)
                             .outline()
-                            .icon(IconName::Edit)
-                            .icon_only()
-                            .tooltip("Edit game")
                             .disabled(busy)
                             .clicked()
                         {
@@ -422,5 +521,12 @@ mod tests {
         let indices = visible_indices(&snapshot, "", LibrarySort::Title);
         assert_eq!(indices, [1, 0]);
         assert_eq!(visible_indices(&snapshot, "alph", LibrarySort::Added), [1]);
+    }
+
+    #[test]
+    fn cards_keep_a_fixed_width_and_use_the_available_columns() {
+        assert_eq!(card_metrics().width, 144.0);
+        assert_eq!(card_columns(720.0), 4);
+        assert_eq!(card_columns(1180.0), 7);
     }
 }

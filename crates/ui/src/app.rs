@@ -8,8 +8,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use cpui::{App, AppControl, Bitmap, IconName, Tone, Ui, Waker};
 
 use gamemanager_api::{
-    ApiError, Context, DEFAULT_CARD_WIDTH, Event, LaunchExit, LibrarySort, Message,
-    OperationProgress, ProfileSummary, RunnerKind, Snapshot,
+    ApiError, Context, Event, LaunchExit, LibrarySort, LibraryView, Message, OperationProgress,
+    ProfileSummary, RunnerKind, Snapshot,
 };
 
 use crate::chrome;
@@ -72,7 +72,7 @@ pub(crate) struct GameManager {
     pub(crate) search: String,
     pub(crate) manage_search: String,
     pub(crate) sort: LibrarySort,
-    pub(crate) card_width: u16,
+    pub(crate) library_view: LibraryView,
     pub(crate) preferences_loaded: bool,
     pub(crate) busy: Option<String>,
     pub(crate) progress: Option<OperationProgress>,
@@ -122,7 +122,7 @@ impl GameManager {
             search: String::new(),
             manage_search: String::new(),
             sort: LibrarySort::Title,
-            card_width: DEFAULT_CARD_WIDTH,
+            library_view: LibraryView::Cards,
             preferences_loaded: false,
             busy: None,
             progress: None,
@@ -166,7 +166,7 @@ impl GameManager {
         app.custom_title_bar = custom_title_bar;
         if let Some(snapshot) = snapshot {
             app.sort = snapshot.preferences.sort;
-            app.card_width = snapshot.preferences.card_width;
+            app.library_view = snapshot.preferences.library_view;
             app.preferences_loaded = true;
             app.snapshot = Some(snapshot);
         }
@@ -189,7 +189,7 @@ impl GameManager {
                     Ok(snapshot) => {
                         if !self.preferences_loaded {
                             self.sort = snapshot.preferences.sort;
-                            self.card_width = snapshot.preferences.card_width;
+                            self.library_view = snapshot.preferences.library_view;
                             self.preferences_loaded = true;
                         }
                         let ids: std::collections::HashSet<u64> =
@@ -425,18 +425,24 @@ impl GameManager {
 
     /// Persists the library presentation preferences.
     pub(crate) fn save_preferences(&mut self) {
-        if self.busy.is_some() {
-            return;
-        }
-        let Some(mut preferences) = self
+        let Some(preferences) = self
             .snapshot
             .as_ref()
             .map(|snapshot| snapshot.preferences.clone())
         else {
             return;
         };
+        self.save_preferences_with(preferences);
+    }
+
+    /// Saves changes made on another settings page without letting that page's
+    /// snapshot overwrite the live library presentation.
+    pub(crate) fn save_preferences_with(&mut self, mut preferences: gamemanager_api::Preferences) {
+        if self.busy.is_some() {
+            return;
+        }
         preferences.sort = self.sort;
-        preferences.card_width = self.card_width;
+        preferences.library_view = self.library_view;
         self.dispatch_message(
             Message::SavePreferences(preferences),
             MessageJob::Preferences,
@@ -695,6 +701,27 @@ impl GameManager {
                     {
                         actions.preferences_changed = true;
                     }
+                    let view_disabled = busy || self.snapshot.is_none();
+                    let view_changed = ui.row().disabled(view_disabled).children(|ui| {
+                        ui.segmented(&mut self.library_view)
+                            .small()
+                            .aria_label("Library view")
+                            .children(|group| {
+                                group
+                                    .item(LibraryView::Cards, "Cards")
+                                    .icon(IconName::Modules)
+                                    .icon_only()
+                                    .tooltip("Cards");
+                                group
+                                    .item(LibraryView::List, "List")
+                                    .icon(IconName::List)
+                                    .icon_only()
+                                    .tooltip("List");
+                            })
+                    });
+                    if view_changed {
+                        actions.preferences_changed = true;
+                    }
                 });
         }
         actions
@@ -932,18 +959,91 @@ mod render_tests {
     }
 
     #[test]
-    fn library_card_widths_render_offscreen() {
-        for (width, variable) in [
-            (gamemanager_api::MIN_CARD_WIDTH, "CPUI_SMALL_SNAPSHOT"),
-            (gamemanager_api::MAX_CARD_WIDTH, "CPUI_LARGE_SNAPSHOT"),
+    fn library_cards_render_at_minimum_and_wide_window_sizes() {
+        for (width, height, variable) in [
+            (720.0, 520.0, "CPUI_CARD_MIN_SNAPSHOT"),
+            (1180.0, 780.0, "CPUI_CARD_WIDE_SNAPSHOT"),
         ] {
             let mut app = GameManager::new(Arc::new(UnusedContext));
             app.snapshot = Some(snapshot());
-            app.card_width = width;
-            let (target, _) = render(app);
+            let mut target = cpui::Offscreen::new(width, height, 1.0).unwrap();
+            let mut context = cpui::Context::new(cpui::Theme::dark());
+            context.frame(&mut target, &mut app);
+            context.frame(&mut target, &mut app);
             if let Ok(path) = std::env::var(variable) {
                 write_ppm(&target, &path);
             }
+        }
+    }
+
+    #[test]
+    fn list_view_renders_offscreen() {
+        for (width, height, variable) in [
+            (720.0, 520.0, "CPUI_LIST_MIN_SNAPSHOT"),
+            (1180.0, 780.0, "CPUI_LIST_SNAPSHOT"),
+        ] {
+            let mut app = GameManager::new(Arc::new(UnusedContext));
+            app.snapshot = Some(snapshot());
+            app.library_view = LibraryView::List;
+            let mut target = cpui::Offscreen::new(width, height, 1.0).unwrap();
+            let mut context = cpui::Context::new(cpui::Theme::dark());
+            context.frame(&mut target, &mut app);
+            context.frame(&mut target, &mut app);
+            if let Ok(path) = std::env::var(variable) {
+                write_ppm(&target, &path);
+            }
+        }
+    }
+
+    #[test]
+    fn library_view_switcher_is_named_keyboard_accessible_and_changes_the_surface() {
+        use cpui::accesskit::{Action, ActionRequest, Role, TreeId};
+
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(snapshot());
+        let mut target = cpui::Offscreen::new(720.0, 520.0, 1.0).unwrap();
+        let mut theme = cpui::Theme::dark();
+        theme.motion = 0.0;
+        let mut context = cpui::Context::new(theme);
+        context.frame(&mut target, &mut app);
+        context.frame(&mut target, &mut app);
+
+        let tree = context.accessibility();
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.role() == Role::RadioGroup && node.label() == Some("Library view")
+        }));
+        assert!(!tree.nodes.iter().any(|(_, node)| {
+            node.role() == Role::Button && node.label() == Some("Play Example")
+        }));
+        let (list, list_node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::RadioButton && node.label() == Some("List"))
+            .expect("List is a named radio choice");
+        let bounds = list_node.bounds().expect("List has a visible focus target");
+        assert!(bounds.x0 >= 0.0 && bounds.x1 <= 720.0);
+        assert!(context.accessibility_action(ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: *list,
+            data: None,
+        }));
+        context.frame(&mut target, &mut app);
+        context.frame(&mut target, &mut app);
+
+        assert_eq!(app.library_view, LibraryView::List);
+        let tree = context.accessibility();
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.role() == Role::Button && node.label() == Some("Play Example")
+        }));
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.role() == Role::Button && node.label() == Some("Edit Example")
+        }));
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.role() == Role::Button && node.label() == Some("Set up Needs Setup")
+        }));
+        if let Ok(path) = std::env::var("CPUI_VIEW_SWITCH_SNAPSHOT") {
+            write_ppm(&target, &path);
         }
     }
 
@@ -1059,6 +1159,53 @@ mod page_render_tests {
         }
     }
 
+    #[test]
+    fn manage_search_can_be_cleared_after_no_matches() {
+        use cpui::accesskit::{Action, ActionData, ActionRequest, AriaCurrent, Role, TreeId};
+
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(super::render_tests::snapshot());
+        app.view = View::Manage;
+        app.manage = ManageTab::Settings;
+        app.manage_search = "unmatched".into();
+        let mut target = cpui::Offscreen::new(720.0, 520.0, 1.0).unwrap();
+        let mut context = cpui::Context::new(cpui::Theme::light());
+        context.frame(&mut target, &mut app);
+        context.frame(&mut target, &mut app);
+
+        let tree = context.accessibility();
+        let (search, _) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::TextInput
+                    && node.label() == Some("Search settings")
+                    && node.value() == Some("unmatched")
+            })
+            .expect("search remains editable when no pages match");
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.role() == Role::Label && node.value() == Some("No matching management pages.")
+        }));
+        assert!(context.accessibility_action(ActionRequest {
+            action: Action::SetValue,
+            target_tree: TreeId::ROOT,
+            target_node: *search,
+            data: Some(ActionData::Value("".into())),
+        }));
+        context.frame(&mut target, &mut app);
+        context.frame(&mut target, &mut app);
+
+        assert!(app.manage_search.is_empty());
+        assert!(context.accessibility().nodes.iter().any(|(_, node)| {
+            node.role() == Role::Link
+                && node.label() == Some("Settings")
+                && node.aria_current() == Some(AriaCurrent::Page)
+        }));
+        if let Ok(path) = std::env::var("CPUI_LIGHT_SETTINGS_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+
     struct WithEditor(GameManager);
 
     impl App for WithEditor {
@@ -1081,13 +1228,79 @@ mod page_render_tests {
         app.editor = Some(EditorForm::from_game(&game));
         let mut app = WithEditor(app);
         let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
-        let mut context = cpui::Context::new(cpui::Theme::dark());
+        let mut theme = cpui::Theme::dark();
+        theme.motion = 0.0;
+        let mut context = cpui::Context::new(theme);
         let output = context.frame(&mut target, &mut app);
         assert!(output.damaged > 0.0);
         context.frame(&mut target, &mut app);
         if let Ok(path) = std::env::var("CPUI_EDITOR_SNAPSHOT") {
             write_ppm(&target, &path);
         }
+    }
+
+    #[test]
+    fn add_game_entry_picker_is_accessible_at_minimum_window_size() {
+        use cpui::accesskit::{Action, ActionRequest, Role, TreeId};
+
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(super::render_tests::snapshot());
+        app.editor = Some(EditorForm::new());
+        let mut app = WithEditor(app);
+        let mut target = cpui::Offscreen::new(720.0, 520.0, 1.0).unwrap();
+        let mut theme = cpui::Theme::light();
+        theme.motion = 0.0;
+        let mut context = cpui::Context::new(theme);
+        context.frame(&mut target, &mut app);
+        context.frame(&mut target, &mut app);
+
+        if let Ok(path) = std::env::var("CPUI_ADD_GAME_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+
+        let tree = context.accessibility();
+        let button_in_window = |label| {
+            let (id, button) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == Role::Button && node.label() == Some(label))
+                .unwrap_or_else(|| panic!("missing button named {label}"));
+            let bounds = button.bounds().expect("button has layout bounds");
+            assert!(
+                bounds.x0 >= 0.0 && bounds.x1 <= 720.0 && bounds.width() > 0.0,
+                "{label} is outside the window width: {bounds:?}"
+            );
+            assert!(
+                bounds.y0 >= 0.0 && bounds.y1 <= 520.0 && bounds.height() > 0.0,
+                "{label} is outside the window height: {bounds:?}"
+            );
+            (*id, bounds)
+        };
+        button_in_window("Cancel");
+        button_in_window("Save");
+        let (picker, picker_bounds) = button_in_window("Choose game entry");
+        let entry_bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::TextInput && node.label() == Some("Entry"))
+            .and_then(|(_, node)| node.bounds())
+            .expect("the entry input is laid out");
+        assert!(
+            (entry_bounds.y0 - picker_bounds.y0).abs() <= 1.0
+                && (entry_bounds.y1 - picker_bounds.y1).abs() <= 1.0
+                && entry_bounds.x1 <= picker_bounds.x0,
+            "entry input {entry_bounds:?} and picker {picker_bounds:?} should align in one row"
+        );
+        assert!(context.accessibility_action(ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: picker,
+            data: None,
+        }));
+
+        let output = context.frame(&mut target, &mut app);
+        assert!(output.file_dialog.is_some());
+        assert!(matches!(app.0.file_pick, Some(PathPick::Entry)));
     }
 
     #[test]
@@ -1169,17 +1382,57 @@ mod state_tests {
         }
     }
 
+    struct CapturingContext(Sender<Message>);
+
+    impl Context for CapturingContext {
+        fn dispatch(&self, message: Message) -> Result<Event, ApiError> {
+            self.0.send(message).unwrap();
+            Err(ApiError::new("captured"))
+        }
+
+        fn launch(
+            &self,
+            _: u64,
+            _: Option<gamemanager_api::LaunchExitCallback>,
+        ) -> Result<LaunchReport, gamemanager_api::LaunchError> {
+            Err(gamemanager_api::LaunchError::from(ApiError::new("unused")))
+        }
+    }
+
     #[test]
     fn the_initial_snapshot_prefills_sort_and_chrome() {
         let mut snapshot = super::render_tests::snapshot();
         snapshot.preferences.sort = LibrarySort::Runner;
-        let card_width = snapshot.preferences.card_width;
+        snapshot.preferences.library_view = LibraryView::List;
         let app = GameManager::with_initial(Arc::new(UnusedContext), Some(snapshot), true);
         assert!(app.custom_title_bar);
         assert!(app.preferences_loaded);
         assert_eq!(app.sort, LibrarySort::Runner);
-        assert_eq!(app.card_width, card_width);
+        assert_eq!(app.library_view, LibraryView::List);
         assert!(app.snapshot.is_some());
+    }
+
+    #[test]
+    fn preference_saves_keep_the_live_view_instead_of_a_stale_settings_snapshot() {
+        let (tx, rx) = mpsc::channel();
+        let mut app = GameManager::new(Arc::new(CapturingContext(tx)));
+        app.snapshot = Some(super::render_tests::snapshot());
+        app.waker = Some(Waker::new(|| {}));
+        app.library_view = LibraryView::List;
+        app.sort = LibrarySort::Runner;
+
+        let mut settings_preferences = app.snapshot.as_ref().unwrap().preferences.clone();
+        settings_preferences.library_view = LibraryView::Cards;
+        settings_preferences.sort = LibrarySort::Title;
+        app.save_preferences_with(settings_preferences);
+
+        let Message::SavePreferences(saved) =
+            rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap()
+        else {
+            panic!("the app dispatches a preference save");
+        };
+        assert_eq!(saved.library_view, LibraryView::List);
+        assert_eq!(saved.sort, LibrarySort::Runner);
     }
 
     #[test]

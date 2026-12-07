@@ -7,7 +7,9 @@ use cpui::{FileDialog, IconName, Ui};
 use gamemanager_api::{GameDraft, GameSummary, RunnerKind};
 
 use crate::app::GameManager;
-use crate::design::{CONTROL_GAP, SECTION_GAP, breadcrumb, section_label};
+use crate::design::{
+    CONTROL_GAP, ROW_GAP, SECTION_GAP, control_icon_button, field_row, section_label,
+};
 
 /// Which path a file dialog fills.
 #[derive(Clone, Copy)]
@@ -17,6 +19,14 @@ pub(crate) enum PathPick {
     Cover,
     Command,
 }
+
+/// Tallest scrolling body in the editor, so a large window does not turn the
+/// dialog into a full-height form.
+const DIALOG_BODY_MAX: f32 = 460.0;
+/// Fixed part of the dialog chrome: padding, gaps and the title line. The
+/// footer and header text scale with CPUI's control height, which is added
+/// separately so Save stays on screen at 720×520 and at larger text scales.
+const DIALOG_CHROME_BASE: f32 = 126.0;
 
 /// One editable game record. Fields stay as text until the application validates.
 pub(crate) struct EditorForm {
@@ -162,87 +172,89 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
     ui.dialog("editor")
         .title(if is_new { "Add game" } else { "Game settings" })
         .children(|ui| {
-            breadcrumb(
-                ui,
-                "GameManager",
-                if is_new { "Add game" } else { "Game settings" },
-                "",
-            );
-            if let Some(missing) = &form.recovery_missing {
-                ui.alert(format!(
-                    "The recorded entry no longer exists: {}",
-                    missing.display()
-                ))
-                .warning();
-            }
-            ui.scroll().max_h(460).w_fill().children(|ui| {
+            let chrome = ui.theme().control_height * 2.0 + DIALOG_CHROME_BASE;
+            let body_max = (ui.window_size().1 - chrome).clamp(160.0, DIALOG_BODY_MAX);
+            ui.scroll().max_h(body_max).w_fill().children(|ui| {
                 ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
+                    if let Some(missing) = &form.recovery_missing {
+                        ui.alert(format!(
+                            "The recorded entry no longer exists: {}",
+                            missing.display()
+                        ))
+                        .warning();
+                    }
                     section_label(ui, "Identity");
                     ui.card().children(|ui| {
                         ui.column().w_fill().children(|ui| {
-                            form_row(ui, "Title", None, |ui| {
+                            field_row(ui, "Title", None, |ui| {
                                 ui.text_input(&mut form.title)
                                     .placeholder("Display name")
+                                    .aria_label("Title")
                                     .w_fill()
                                     .autofocus()
                                     .disabled(busy);
                             });
                             ui.separator();
-                            form_row(
+                            field_row(
                                 ui,
                                 "Entry",
-                                Some("Executable, script, HTML, or a folder."),
+                                Some("Executable, script, HTML, or folder."),
                                 |ui| {
-                                let changed = ui
-                                    .text_input(&mut form.entry)
-                                    .placeholder("/path/to/game")
-                                    .w_fill()
-                                    .disabled(busy)
-                                    .changed();
-                                if changed && form.title.trim().is_empty() {
-                                    form.title =
-                                        GameSummary::title_for(Path::new(&form.entry));
-                                }
-                                ui.row().w_fill().justify_end().children(|ui| {
-                                    if ui.button("Browse…").small().disabled(busy).clicked() {
+                                    let (changed, chose_entry) = path_picker_control(
+                                        ui,
+                                        &mut form.entry,
+                                        "/path/to/game",
+                                        "Entry",
+                                        "Choose game entry",
+                                        IconName::FileOpen,
+                                        busy,
+                                    );
+                                    if changed && form.title.trim().is_empty() {
+                                        form.title = GameSummary::title_for(Path::new(&form.entry));
+                                    }
+                                    if chose_entry {
                                         pick = Some(PathPick::Entry);
                                     }
-                                });
-                            });
+                                },
+                            );
                             ui.separator();
-                            form_row(
+                            field_row(
                                 ui,
                                 "Working directory",
                                 Some("Blank uses the entry's folder."),
                                 |ui| {
-                                    ui.text_input(&mut form.root)
-                                        .placeholder("Optional")
-                                        .w_fill()
-                                        .disabled(busy);
-                                    ui.row().w_fill().justify_end().children(|ui| {
-                                        if ui.button("Browse…").small().disabled(busy).clicked()
-                                        {
-                                            pick = Some(PathPick::Root);
-                                        }
-                                    });
+                                    let (_, chose_root) = path_picker_control(
+                                        ui,
+                                        &mut form.root,
+                                        "Optional",
+                                        "Working directory",
+                                        "Choose working directory",
+                                        IconName::FolderOpen,
+                                        busy,
+                                    );
+                                    if chose_root {
+                                        pick = Some(PathPick::Root);
+                                    }
                                 },
                             );
                             ui.separator();
-                            form_row(
+                            field_row(
                                 ui,
                                 "Cover",
-                                Some("Optional image, or a Windows EXE to use its icon."),
+                                Some("Optional image, or a Windows EXE for its icon."),
                                 |ui| {
-                                    ui.text_input(&mut form.cover_text)
-                                        .placeholder("Optional image or .exe")
-                                        .w_fill()
-                                        .disabled(busy);
-                                    ui.row().w_fill().justify_end().children(|ui| {
-                                        if ui.button("Browse…").small().disabled(busy).clicked()
-                                        {
-                                            pick = Some(PathPick::Cover);
-                                        }
-                                    });
+                                    let (_, chose_cover) = path_picker_control(
+                                        ui,
+                                        &mut form.cover_text,
+                                        "Optional image or .exe",
+                                        "Cover",
+                                        "Choose a cover image or Windows EXE",
+                                        IconName::FileOpen,
+                                        busy,
+                                    );
+                                    if chose_cover {
+                                        pick = Some(PathPick::Cover);
+                                    }
                                 },
                             );
                         });
@@ -251,36 +263,32 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                     section_label(ui, "Launch");
                     ui.card().children(|ui| {
                         ui.column().w_fill().children(|ui| {
-                            form_row(
+                            field_row(
                                 ui,
                                 "Runner",
                                 (!form.runner_changed && form.id.is_none())
-                                    .then_some("The runner is inferred from the entry."),
+                                    .then_some("Inferred from the entry until you change it."),
                                 |ui| {
-                                if ui
-                                    .select(&mut form.runner, &RUNNERS)
-                                    .w_fill()
-                                    .disabled(busy)
-                                    .changed()
-                                {
-                                    form.runner_changed = true;
-                                }
-                                if !form.runner_changed && form.id.is_none() {
-                                    ui.text(
-                                        "The runner is inferred from the entry until you change it.",
-                                    )
-                                    .text_sm()
-                                    .muted();
-                                }
-                            });
+                                    if ui
+                                        .select(&mut form.runner, &RUNNERS)
+                                        .aria_label("Runner")
+                                        .w_fill()
+                                        .disabled(busy)
+                                        .changed()
+                                    {
+                                        form.runner_changed = true;
+                                    }
+                                },
+                            );
                             if form.runner == RunnerKind::Umu {
                                 ui.separator();
-                                form_row(
+                                field_row(
                                     ui,
                                     "Wine prefix",
-                                    Some("The default prefix is used when none is chosen."),
+                                    Some("Defaults to the managed prefix."),
                                     |ui| {
                                         ui.select(&mut selected_prefix, &prefix_options)
+                                            .aria_label("Wine prefix")
                                             .w_fill()
                                             .disabled(busy);
                                     },
@@ -288,32 +296,35 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             }
                             if form.runner == RunnerKind::External {
                                 ui.separator();
-                                form_row(
+                                field_row(
                                     ui,
                                     "External command",
                                     Some("Bare names resolve through PATH."),
                                     |ui| {
-                                        ui.text_input(&mut form.command)
-                                            .placeholder("/usr/bin/program")
-                                            .w_fill()
-                                            .disabled(busy);
-                                        ui.row().w_fill().justify_end().children(|ui| {
-                                            if ui.button("Browse…").small().disabled(busy).clicked()
-                                            {
-                                                pick = Some(PathPick::Command);
-                                            }
-                                        });
+                                        let (_, chose_command) = path_picker_control(
+                                            ui,
+                                            &mut form.command,
+                                            "/usr/bin/program",
+                                            "External command",
+                                            "Choose external command",
+                                            IconName::FileOpen,
+                                            busy,
+                                        );
+                                        if chose_command {
+                                            pick = Some(PathPick::Command);
+                                        }
                                     },
                                 );
                             }
                             ui.separator();
-                            form_row(
+                            field_row(
                                 ui,
                                 "Arguments",
                                 Some("One literal argument per line."),
                                 |ui| {
                                     ui.text_input(&mut form.arguments)
                                         .placeholder("--fullscreen")
+                                        .aria_label("Arguments")
                                         .multiline(3)
                                         .w_fill()
                                         .disabled(busy);
@@ -326,7 +337,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                         let exists = profile.is_dir();
                         section_label(ui, "Storage");
                         ui.card().children(|ui| {
-                            form_row(
+                            field_row(
                                 ui,
                                 "Profile",
                                 Some(if exists {
@@ -335,23 +346,27 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                     "Created when the game first starts."
                                 }),
                                 |ui| {
-                                    ui.text(profile.display())
-                                        .mono()
-                                        .text_sm()
-                                        .muted()
-                                        .truncate()
-                                        .w_fill();
-                                    ui.row().w_fill().justify_end().children(|ui| {
-                                        if ui
-                                            .button("Open folder")
-                                            .small()
+                                    ui.row().w_fill().items_center().gap(CONTROL_GAP).children(
+                                        |ui| {
+                                            ui.text(profile.display())
+                                                .mono()
+                                                .text_sm()
+                                                .muted()
+                                                .truncate()
+                                                .w_fill();
+                                            if control_icon_button(
+                                                ui,
+                                                IconName::FolderOpen,
+                                                "Open profile folder",
+                                            )
                                             .outline()
                                             .disabled(!exists || busy)
                                             .clicked()
-                                        {
-                                            open_profile = true;
-                                        }
-                                    });
+                                            {
+                                                open_profile = true;
+                                            }
+                                        },
+                                    );
                                 },
                             );
                         });
@@ -363,27 +378,24 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             ui.row()
                                 .w_fill()
                                 .items_center()
-                                .gap(CONTROL_GAP)
+                                .gap(ROW_GAP)
                                 .children(|ui| {
-                                    if ui
-                                        .button("Open launch log")
-                                        .small()
-                                        .ghost()
-                                        .icon(IconName::FileText)
-                                        .icon_only()
-                                        .tooltip("Open launch log")
-                                        .clicked()
+                                    if control_icon_button(
+                                        ui,
+                                        IconName::FileText,
+                                        "Open launch log",
+                                    )
+                                    .outline()
+                                    .clicked()
                                     {
                                         open_log = true;
                                     }
                                     ui.spacer();
                                     if ui
                                         .button("Remove from library")
-                                        .small()
                                         .ghost()
                                         .icon(IconName::Trash)
-                                        .icon_only()
-                                        .tooltip("Remove from library")
+                                        .tooltip("Remove the library entry; files stay.")
                                         .disabled(busy)
                                         .clicked()
                                     {
@@ -394,12 +406,11 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                     }
                 });
             });
-            ui.row().w_fill().justify_end().gap(8).children(|ui| {
+            ui.row().w_fill().justify_end().gap(ROW_GAP).children(|ui| {
                 if ui.button("Cancel").outline().disabled(busy).clicked() {
                     cancel = true;
                 }
-                let can_save =
-                    !form.title.trim().is_empty() && !form.entry.trim().is_empty();
+                let can_save = !form.title.trim().is_empty() && !form.entry.trim().is_empty();
                 if ui
                     .button("Save")
                     .primary()
@@ -449,6 +460,38 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
     }
 }
 
+/// Draws one editor path field and its named browse action.
+fn path_picker_control(
+    ui: &mut Ui<'_>,
+    value: &mut String,
+    placeholder: &str,
+    field_name: &str,
+    action_name: &str,
+    icon: IconName,
+    busy: bool,
+) -> (bool, bool) {
+    let mut changed = false;
+    let mut picked = false;
+    ui.row()
+        .w_fill()
+        .items_center()
+        .gap(CONTROL_GAP)
+        .children(|ui| {
+            changed = ui
+                .text_input(value)
+                .placeholder(placeholder)
+                .aria_label(field_name)
+                .w_fill()
+                .disabled(busy)
+                .changed();
+            picked = control_icon_button(ui, icon, action_name)
+                .outline()
+                .disabled(busy)
+                .clicked();
+        });
+    (changed, picked)
+}
+
 fn dialog_for(pick: PathPick) -> FileDialog {
     match pick {
         PathPick::Root => FileDialog::open_folder().title("Choose working directory"),
@@ -461,29 +504,6 @@ fn dialog_for(pick: PathPick) -> FileDialog {
             ),
         PathPick::Command => FileDialog::open_file().title("Choose external command"),
     }
-}
-
-/// Draws a settings-style label and control row used by the game editor.
-fn form_row(
-    ui: &mut Ui<'_>,
-    label: &str,
-    description: Option<&str>,
-    control: impl FnOnce(&mut Ui<'_>),
-) {
-    ui.row()
-        .w_fill()
-        .items_center()
-        .gap(12)
-        .py(6)
-        .children(|ui| {
-            ui.column().w(116).children(|ui| {
-                let label = ui.text(label);
-                if let Some(description) = description {
-                    label.tooltip(description);
-                }
-            });
-            ui.column().w_fill().gap(6).children(control);
-        });
 }
 
 fn apply_pick(form: &mut EditorForm, pick: PathPick, path: &Path) {

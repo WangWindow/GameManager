@@ -172,9 +172,9 @@ Older per-game `profiles/<id>/wine` directories are not migrated or deleted.
   `GAMEMANAGER_LOG` overrides the level, `GAMEMANAGER_LOG_STDERR=1` mirrors it.
 
 Preferences are stored as JSON in the database and include runner-output
-logging, default library sort and card width, scan defaults, log level, and the
-app-drawn title bar choice. Missing fields use defaults; removed
-theme/style/view keys from the previous UI toolkit are ignored.
+logging, library sort and view, scan defaults, log level, and the app-drawn
+title bar choice. Missing fields use defaults. Obsolete `card_width` and
+older theme/style/view keys are ignored without a database schema change.
 
 The first open of an empty database imports a legacy 0.12 `library.toml`.
 Every game and unlinked numeric profile directory receives a stable UUIDv5
@@ -250,11 +250,10 @@ takes effect after a restart. CPUI's default light/dark themes follow the
 system appearance. Spacing and component structure follow
 [`ui-design.md`](ui-design.md):
 
-- one 40px top bar that doubles as the title bar, a 40px search/tab row, and a
-  26px status bar;
-- library page with Refresh, Add game, Scan, search, sort, a virtualized
-  Playnite-inspired portrait card grid with a card-width slider, hover
-  actions, and a status bar;
+- one 40px top bar that doubles as the title bar, a 40px library control row,
+  and a 26px status bar;
+- library page with Refresh, Add game, Scan, search, sort, and a saved choice
+  between fixed-size portrait cards and a compact list;
 - launch results distinguish a running process, a wrapper handoff, an early
   exit, and an unconfirmed start; a failure card offers the recorded log and
   entry relocation;
@@ -266,11 +265,10 @@ system appearance. Spacing and component structure follow
   Winecfg, run a program, delete), managed Python, profiles, maintenance
   paths/log actions, and general preferences. Each page has the same header,
   section labels, and grouped-card rows;
-- library cards show 3:4 covers decoded and cropped on a worker thread; the card
-  grid is virtualized by rows. Hovering a card reveals Play or Set up and Edit;
-  double-click launches. Setup needed and the runner are marked on the cover.
-  Remove and the launch log live in the game's Edit dialog, which also opens its
-  profile folder.
+- the card grid and list are virtualized by rows and share cover images decoded
+  and cropped on a worker thread. Cards reveal actions on hover; the list keeps
+  actions visible. Remove and the launch log live in Game settings, which also
+  opens the profile folder;
 - the application-drawn title bar has drag, minimize, maximize/restore, and
   close controls; system decorations remain available as a preference.
   CPUI's default themes are used and there is no project-owned widget crate.

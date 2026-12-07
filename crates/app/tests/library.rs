@@ -5,6 +5,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use gamemanager_app::library::{Library, Preferences};
+use gamemanager_config::LibraryView;
 use gamemanager_core::{LaunchTarget, NewGame};
 
 fn entry(root: &Path, name: &str) -> NewGame {
@@ -48,11 +49,39 @@ fn add_remove_and_preferences_use_the_database() {
 
     let preferences = Preferences {
         record_logs: false,
-        card_width: 288,
+        library_view: LibraryView::List,
         ..Preferences::default()
     };
     library.set_preferences(preferences.clone()).unwrap();
     assert_eq!(library.preferences().unwrap(), preferences);
+
+    let reopened = Library::new(library.root().to_path_buf());
+    assert_eq!(reopened.preferences().unwrap(), preferences);
+    assert_eq!(
+        reopened.preferences().unwrap().library_view,
+        LibraryView::List
+    );
+}
+
+#[test]
+fn legacy_json_preferences_default_to_cards_and_ignore_card_width() {
+    let temp = tempfile::tempdir().unwrap();
+    let library = Library::new(temp.path().join("data"));
+    library.set_preferences(Preferences::default()).unwrap();
+    let connection = rusqlite::Connection::open(library.root().join("library.db")).unwrap();
+    connection
+        .execute(
+            "UPDATE preferences SET json = ?1 WHERE id = 1",
+            rusqlite::params![
+                r#"{"record_logs":false,"card_width":288,"theme":"github-dark","style":"fluent","view":"list"}"#
+            ],
+        )
+        .unwrap();
+    drop(connection);
+
+    let preferences = library.preferences().unwrap();
+    assert!(!preferences.record_logs);
+    assert_eq!(preferences.library_view, LibraryView::Cards);
 }
 
 #[test]
@@ -173,7 +202,10 @@ program = "{}"
     assert!(!legacy_path.exists());
     assert!(legacy_path.with_extension("toml.migrated").is_file());
     assert!(!library.preferences().unwrap().record_logs);
-    assert_eq!(library.preferences().unwrap().card_width, 288);
+    assert_eq!(
+        library.preferences().unwrap().library_view,
+        LibraryView::Cards
+    );
     for game in &games {
         assert!(uuid::Uuid::parse_str(&game.profile_id).is_ok());
         let directory = root.join("profiles").join(&game.profile_id);

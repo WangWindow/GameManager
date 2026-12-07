@@ -2,10 +2,11 @@
 
 A Linux game launcher.
 
-> **0.12.0** — the desktop is rebuilt on CPUI with a Playnite-inspired game
-> grid and a 128–256 px card-size slider, Add/Edit, Scan, launch, drag-and-drop,
-> Components, Python, Profiles, Maintenance, covers, and an app-drawn title bar.
-> List view and per-prefix environment settings are not restored yet.
+> The desktop is rebuilt on CPUI with Add/Edit, Scan, launch, drag-and-drop,
+> Components, Python, Profiles, Maintenance, covers, and an app-drawn title
+> bar. The current source offers compact cards and a list view; switch
+> between them next to the library's sort control. Per-prefix environment
+> settings are not restored yet.
 
 ## Install
 

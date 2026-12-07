@@ -1,10 +1,11 @@
 # UI design system
 
 The desktop is built on CPUI. Its spacing, layout and component grammar follow
-reference studies of [winc](https://github.com/DEEIX-AI/Winc) at commit
+reference studies of [Winc](https://github.com/DEEIX-AI/Winc) at commit
 `5fac00c` and [Playnite](https://github.com/JosefNemec/Playnite) at commit
-`4673c9e`. winc is GPL-3.0 and Playnite is MIT; only layout and interaction
-ideas were studied. No source is copied, and all widgets remain CPUI widgets.
+`4673c9e`. Winc uses `cpui-render` and `cpui-icons`, but draws its own controls.
+Winc is GPL-3.0-or-later and Playnite is MIT; only layout and interaction
+ideas were studied. GameManager uses native CPUI widgets.
 
 ## Principles
 
@@ -12,8 +13,9 @@ ideas were studied. No source is copied, and all widgets remain CPUI widgets.
   Library/Manage switcher, then page actions, and — when the application draws
   its own chrome — the window buttons. There is no second title strip and no
   separate wordmark in the content.
-- **One navigation row.** Library search and sort, or the management tabs, sit
-  in a second 40px row. Page bodies start below it.
+- **Navigation follows the page.** Library search, sort and the view switcher
+  share a second 40px row. Manage uses a sidebar and does not add another
+  header row.
 - **Grouped rows, not a card per item.** A settings or management group is one
   card. Rows inside it are separated by a divider; labels stay left and controls
   align to the right edge.
@@ -32,15 +34,30 @@ Defined in `crates/ui/src/design.rs`:
 | --- | --- | --- |
 | `WINDOW_MARGIN` | 12 | top bar, navigation row, status bar insets |
 | `TOP_BAR_HEIGHT` | 40 | title bar and primary actions |
-| `NAV_BAR_HEIGHT` | 40 | search/sort or management tabs |
+| `NAV_BAR_HEIGHT` | 40 | library search and sort |
 | `STATUS_BAR_HEIGHT` | 26 | bottom status |
 | `PAGE_PADDING` | 16 | page body |
 | `SECTION_GAP` | 12 | cards and page sections |
 | `ROW_GAP` | 8 | label to control, inline groups |
 | `CONTROL_GAP` | 4 | compact buttons inside a row |
 
-Page headers use `heading` plus one `text_sm().muted()` description. Group
-labels are `text_sm().muted()` and sit above a card, not inside it.
+Group labels sit above their cards. Omit copy that repeats a label or
+placeholder; keep warnings and information needed to make a decision visible.
+A hover tooltip can carry a field's optional formatting hint or default.
+
+## Control conventions
+
+- **Use the same CPUI size for adjacent controls.** An icon button attached to
+  an input uses the default control size (32 px in the default theme).
+  Utility buttons in dense lists use the small size (24 px). Switches keep
+  their native shape and center within the same row as other controls.
+- **Use icons for routine utility actions.** Pick a path, open a folder or view
+  a log without repeating a label on every row. Give each icon button a
+  destination-specific tooltip and accessible name. Keep visible labels for
+  actions that commit changes or have consequences the icon cannot explain.
+- **Align before shrinking.** Center controls vertically with their row
+  labels. Use minimum heights, not a fixed row height that can clip long
+  labels or scaled text.
 
 ## Components
 
@@ -48,23 +65,23 @@ labels are `text_sm().muted()` and sit above a card, not inside it.
   small buttons; Refresh is an icon-only ghost button with a tooltip; window
   controls are separated by a 1px rule and appear only with the app-drawn title
   bar.
-- **Library:** Playnite-inspired portrait cards with a 3:4 cover, the runner
-  badge over the cover, and the game name centered beneath it. Hover darkens
-  the cover and reveals Play or Set up plus Edit; double-click also launches.
-  Remove and the launch log live in **Edit game**, together with the profile
-  folder shortcut. A slider below the grid adjusts the card width from 128 to
-  256 px in 32 px steps; the track has no filled progress or tick marks and
-  shows only the current size. The same slider appears in
-  **Manage > Settings > Library**. The grid gap is 12px and the final add tile
-  follows the same card metrics.
+- **Library, Cards:** the default view uses fixed 144 px-wide portrait cards
+  with 3:4 artwork. Resizing the window changes the number of columns, not
+  the card width. Hovering reveals Play or Set up plus Edit; double-click also
+  launches. The leading tile is a single add action with a centered plus.
+- **Library, List:** each game uses one row with a thumbnail, title, runner
+  and visible actions. Both views share search and sort. Remove, the launch
+  log and the profile folder shortcut live in **Game settings**.
 - **Management:** a settings-style sidebar with search and icon navigation,
   a `Manage > Page` breadcrumb, then grouped cards with rows and separators.
-  Secondary actions are small outline or ghost buttons.
-- **Game settings:** a centered dialog with breadcrumb, grouped cards, and
-  label-and-control rows. Remove and the launch log live under Maintenance in
-  that dialog. A switch carries the accessible name
-  even when its visible label is omitted; selects and steppers align at the
-  right. A changed title-bar mode shows `Restart to apply` until the next start.
+  The search filters page names; it remains editable when no page matches.
+- **Add game / Game settings:** a shared centered dialog with grouped
+  label-and-control rows. The form body scrolls independently of Save and
+  Cancel. Remove and the launch log live under Maintenance when editing an
+  existing game.
+- **Preferences:** a switch carries an accessible name even when its visible
+  label is omitted; selects and steppers align at the right. A changed
+  title-bar mode shows `Restart to apply` until the next start.
 - **Destructive actions:** quiet in lists; the confirmation dialog carries the
   warning and explains what will be removed.
 
@@ -72,6 +89,6 @@ labels are `text_sm().muted()` and sit above a card, not inside it.
 
 Theme and widget-style choices from the previous UI toolkit were removed. The
 remaining preferences are launch logging, log level, scan defaults, library
-sort and card width, and the app-drawn title bar. Existing `library.toml` files
-containing the removed `theme`, `style`, `view`, or `compact_grid` keys still
-load via the one-time database import: those keys are ignored.
+sort and view, and the app-drawn title bar. The library remembers the selected
+view. Older preferences without `library_view` default to Cards; the removed
+`card_width`, `theme`, `style`, `view` and `compact_grid` keys are ignored.

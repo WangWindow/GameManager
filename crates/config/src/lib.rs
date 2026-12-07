@@ -15,7 +15,5 @@ pub use covers::{
 };
 pub use gamemanager_log::Level;
 pub use paths::{DATABASE_FILE, LEGACY_LIBRARY_FILE, Paths};
-pub use preferences::{
-    DEFAULT_CARD_WIDTH, LibrarySort, MAX_CARD_WIDTH, MIN_CARD_WIDTH, Preferences,
-};
+pub use preferences::{LibrarySort, LibraryView, Preferences};
 pub use scan::{MAX_DEPTH, MAX_EXCLUSIONS, ScanOptions};

@@ -15,18 +15,22 @@ pub enum LibrarySort {
     Runner,
 }
 
-/// Default logical width of a library card.
-pub const DEFAULT_CARD_WIDTH: u16 = 192;
-/// Narrowest library card.
-pub const MIN_CARD_WIDTH: u16 = 128;
-/// Widest library card.
-pub const MAX_CARD_WIDTH: u16 = 256;
+/// Library presentation chosen by the user.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryView {
+    /// Artwork cards laid out in a grid.
+    #[default]
+    Cards,
+    /// Compact rows of text.
+    List,
+}
 
 /// Durable application settings, including defaults for new scans.
 ///
 /// Older preference files from the previous UI toolkit still contain `theme`,
-/// `style`, `view`, and `compact_grid`. Those keys are ignored rather than
-/// failing the whole document.
+/// `style`, `view`, and `compact_grid`, and earlier builds wrote `card_width`.
+/// Those keys are ignored rather than failing the whole document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -36,8 +40,8 @@ pub struct Preferences {
     pub scan: ScanOptions,
     /// Library ordering. Filtering is session-local.
     pub sort: LibrarySort,
-    /// Logical width of an artwork card in the library grid.
-    pub card_width: u16,
+    /// Library presentation: artwork cards or compact rows.
+    pub library_view: LibraryView,
     /// Diagnostic log verbosity.
     pub log_level: Level,
     /// Draw the window title bar and controls in the application.
@@ -50,7 +54,7 @@ impl Default for Preferences {
             record_logs: true,
             scan: ScanOptions::default(),
             sort: LibrarySort::Title,
-            card_width: DEFAULT_CARD_WIDTH,
+            library_view: LibraryView::Cards,
             log_level: Level::Info,
             custom_title_bar: true,
         }
@@ -69,7 +73,7 @@ mod tests {
         assert_eq!(preferences.scan.depth, 4);
         assert!(!preferences.scan.exclude.is_empty());
         assert_eq!(preferences.log_level, Level::Info);
-        assert_eq!(preferences.card_width, DEFAULT_CARD_WIDTH);
+        assert_eq!(preferences.library_view, LibraryView::Cards);
         assert!(preferences.custom_title_bar);
     }
 
@@ -78,17 +82,26 @@ mod tests {
         let preferences: Preferences = toml::from_str("record_logs = false\n").unwrap();
         assert_eq!(preferences.scan.depth, 4);
         assert_eq!(preferences.log_level, Level::Info);
-        assert_eq!(preferences.card_width, DEFAULT_CARD_WIDTH);
+        assert_eq!(preferences.library_view, LibraryView::Cards);
         assert!(preferences.custom_title_bar);
     }
 
     #[test]
     fn legacy_ui_preferences_are_ignored() {
         let preferences: Preferences = toml::from_str(
-            "theme = 'github-dark'\nstyle = 'fluent'\nview = 'list'\ncompact_grid = true\n",
+            "theme = 'github-dark'\nstyle = 'fluent'\nview = 'list'\ncompact_grid = true\ncard_width = 288\n",
         )
         .unwrap();
         assert_eq!(preferences, Preferences::default());
+        assert_eq!(preferences.library_view, LibraryView::Cards);
+    }
+
+    #[test]
+    fn library_view_keys_decode_from_snake_case() {
+        let cards: Preferences = toml::from_str("library_view = 'cards'\n").unwrap();
+        assert_eq!(cards.library_view, LibraryView::Cards);
+        let list: Preferences = toml::from_str("library_view = 'list'\n").unwrap();
+        assert_eq!(list.library_view, LibraryView::List);
     }
 }
 
@@ -106,7 +119,7 @@ mod serialization_tests {
                 preferred: gamemanager_core::RunnerKind::Nwjs,
             },
             sort: LibrarySort::Added,
-            card_width: MAX_CARD_WIDTH,
+            library_view: LibraryView::List,
             log_level: Level::Trace,
             custom_title_bar: false,
         };
@@ -118,9 +131,17 @@ mod serialization_tests {
     #[test]
     fn legacy_ui_keys_are_not_written_again() {
         let text = toml::to_string(&Preferences::default()).unwrap();
-        assert!(!text.contains("theme"));
-        assert!(!text.contains("style"));
-        assert!(!text.contains("view"));
-        assert!(!text.contains("compact_grid"));
+        let value: toml::Value = toml::from_str(&text).unwrap();
+        let table = value.as_table().unwrap();
+        for legacy in ["theme", "style", "view", "compact_grid", "card_width"] {
+            assert!(
+                !table.contains_key(legacy),
+                "legacy key {legacy} was written"
+            );
+        }
+        assert_eq!(
+            table.get("library_view").and_then(toml::Value::as_str),
+            Some("cards")
+        );
     }
 }

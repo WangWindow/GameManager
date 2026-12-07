@@ -1,9 +1,9 @@
 //! CPU-rendered desktop presentation built only on the application message API.
 //!
 //! The desktop uses CPUI's default light and dark themes and draws its own
-//! title bar unless the preference selects the system decorations. It keeps no
-//! presentation components of its own: widgets, theming, dialogs and toasts
-//! come from CPUI.
+//! title bar unless the preference selects the system decorations. Shared
+//! layouts and control conventions compose CPUI widgets without replacing
+//! its theming, dialogs or toasts.
 
 #![forbid(unsafe_code)]
 

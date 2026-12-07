@@ -4,12 +4,12 @@ use std::path::Path;
 
 use cpui::{FileDialog, FileDialogOutcome, IconName, Ui};
 
-use gamemanager_api::{Level, MAX_CARD_WIDTH, MAX_DEPTH, MIN_CARD_WIDTH, Message};
+use gamemanager_api::{Level, MAX_DEPTH, Message};
 
 use crate::app::{GameManager, ManageTab};
 use crate::design::{
-    CONTROL_GAP, PAGE_PADDING, ROW_GAP, ROW_PADDING_Y, SECTION_GAP, breadcrumb, card_size_slider,
-    nav_item, section_label, setting_row,
+    CONTROL_GAP, PAGE_PADDING, ROW_GAP, ROW_PADDING_Y, SECTION_GAP, breadcrumb,
+    compact_icon_button, control_icon_button, section_label, setting_row,
 };
 use crate::jobs::MessageJob;
 
@@ -26,31 +26,31 @@ const MANAGE_PAGES: [(ManageTab, IconName, &str, &str); 5] = [
         ManageTab::Components,
         IconName::Modules,
         "Components",
-        "Shared runners, Wine prefixes, and the tools used to start games.",
+        "Runners, Wine prefixes, and launch tools.",
     ),
     (
         ManageTab::Python,
         IconName::Code,
         "Python",
-        "Managed interpreter and virtual environment used by Python games.",
+        "Managed interpreter and virtual environment for Python games.",
     ),
     (
         ManageTab::Profiles,
         IconName::User,
         "Profiles",
-        "Per-game saves and configuration directories kept after removal.",
+        "Saves and configuration kept after a game is removed.",
     ),
     (
         ManageTab::Maintenance,
         IconName::Wrench,
         "Maintenance",
-        "Data locations, the diagnostic log, and cleanup actions.",
+        "Data folders, the diagnostic log, and cleanup.",
     ),
     (
         ManageTab::Settings,
         IconName::Gear,
         "Settings",
-        "Preferences for the library, launching, scanning, and the application window.",
+        "Library, launching, scanning, and window preferences.",
     ),
 ];
 
@@ -66,20 +66,9 @@ pub(crate) fn manage(app: &mut GameManager, ui: &mut Ui<'_>) {
         .find(|page| page.0 == app.manage)
         .or_else(|| pages.first())
         .map(|(tab, _, _, _)| *tab);
-    let Some(selected) = selected else {
-        ui.column()
-            .w_fill()
-            .h_fill()
-            .p(PAGE_PADDING)
-            .children(|ui| {
-                ui.card().children(|ui| {
-                    ui.text("No matching management pages.").text_sm().muted();
-                });
-            });
-        app.manage_search.clear();
-        return;
-    };
-    app.manage = selected;
+    if let Some(selected) = selected {
+        app.manage = selected;
+    }
 
     ui.row()
         .w_fill()
@@ -91,26 +80,36 @@ pub(crate) fn manage(app: &mut GameManager, ui: &mut Ui<'_>) {
                 ui.text_input(&mut app.manage_search)
                     .icon(IconName::Search)
                     .placeholder("Search settings")
+                    .aria_label("Search settings")
                     .w_fill();
-                for (tab, icon, label, _) in &pages {
-                    if nav_item(ui, *icon, label, *tab == selected) {
-                        app.manage = *tab;
+                ui.column().w_fill().gap(CONTROL_GAP).children(|ui| {
+                    for (tab, icon, label, _) in &pages {
+                        ui.sidebar_item(&mut app.manage, *tab, *label).icon(*icon);
                     }
-                }
-            });
-            ui.column().w_fill().h_fill().gap(ROW_GAP).children(|ui| {
-                let page = MANAGE_PAGES
-                    .iter()
-                    .find(|(tab, _, _, _)| *tab == selected)
-                    .unwrap();
-                breadcrumb(ui, "Manage", page.2, page.3);
-                ui.scroll().w_fill().h_fill().children(|ui| match selected {
-                    ManageTab::Components => components(app, ui),
-                    ManageTab::Python => python(app, ui),
-                    ManageTab::Profiles => profiles(app, ui),
-                    ManageTab::Maintenance => maintenance(app, ui),
-                    ManageTab::Settings => settings(app, ui),
                 });
+            });
+            let selected = app.manage;
+            ui.column().w_fill().h_fill().gap(ROW_GAP).children(|ui| {
+                if pages.is_empty() {
+                    ui.card().w_fill().children(|ui| {
+                        ui.text("No matching management pages.").text_sm().muted();
+                    });
+                } else if let Some((_, _, label, description)) =
+                    MANAGE_PAGES.iter().find(|(tab, _, _, _)| *tab == selected)
+                {
+                    breadcrumb(ui, "Manage", label, description);
+                    ui.scroll().w_fill().h_fill().children(|ui| match selected {
+                        ManageTab::Components => components(app, ui),
+                        ManageTab::Python => python(app, ui),
+                        ManageTab::Profiles => profiles(app, ui),
+                        ManageTab::Maintenance => maintenance(app, ui),
+                        ManageTab::Settings => settings(app, ui),
+                    });
+                } else {
+                    ui.card().w_fill().children(|ui| {
+                        ui.text("No matching management pages.").text_sm().muted();
+                    });
+                }
             });
         });
 }
@@ -255,6 +254,8 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                         }
                         if ui
                             .button("Winecfg")
+                            .aria_label("Configure this prefix with Winecfg")
+                            .tooltip("Configure this prefix with Winecfg")
                             .small()
                             .outline()
                             .disabled(busy || !default_wine.ready)
@@ -263,7 +264,9 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                             winecfg = Some(None);
                         }
                         if ui
-                            .button("Run program…")
+                            .button("Run…")
+                            .aria_label("Run a program in this prefix")
+                            .tooltip("Run a program in this prefix")
                             .small()
                             .outline()
                             .disabled(busy || !default_wine.ready)
@@ -304,6 +307,8 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                             }
                             if ui
                                 .button("Winecfg")
+                                .aria_label("Configure this prefix with Winecfg")
+                                .tooltip("Configure this prefix with Winecfg")
                                 .small()
                                 .outline()
                                 .disabled(busy || !prefix.ready)
@@ -312,7 +317,9 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 winecfg = Some(Some(prefix.id.clone()));
                             }
                             if ui
-                                .button("Run program…")
+                                .button("Run…")
+                                .aria_label("Run a program in this prefix")
+                                .tooltip("Run a program in this prefix")
                                 .small()
                                 .outline()
                                 .disabled(busy || !prefix.ready)
@@ -335,10 +342,10 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                         ui.text("New prefix").w_fill();
                         ui.text_input(&mut app.new_prefix)
                             .placeholder("lowercase-name")
+                            .aria_label("New Wine prefix name")
                             .w(240);
                         if ui
                             .button("Create")
-                            .small()
                             .primary()
                             .disabled(busy || app.new_prefix.trim().is_empty())
                             .clicked()
@@ -507,7 +514,11 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
         ui.row().w_fill().items_center().children(|ui| {
             section_label(ui, "Stored profiles");
             ui.spacer();
-            if ui.button("Reload").small().ghost().disabled(busy).clicked() {
+            if compact_icon_button(ui, IconName::Refresh, "Reload profiles")
+                .ghost()
+                .disabled(busy)
+                .clicked()
+            {
                 reload = true;
             }
         });
@@ -571,10 +582,10 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 && profile.exists
                                 && ui
                                     .button("Delete")
-                                    .small()
-                                    .ghost()
+                                    .aria_label("Delete profile")
                                     .icon(IconName::Trash)
-                                    .icon_only()
+                                    .ghost()
+                                    .small()
                                     .tooltip("Delete profile")
                                     .disabled(busy)
                                     .clicked()
@@ -647,7 +658,10 @@ fn maintenance(app: &mut GameManager, ui: &mut Ui<'_>) {
                             .muted()
                             .truncate();
                     });
-                    if ui.button("Open data folder").small().outline().clicked() {
+                    if control_icon_button(ui, IconName::FolderOpen, "Open data folder")
+                        .outline()
+                        .clicked()
+                    {
                         open_data = true;
                     }
                 });
@@ -668,16 +682,13 @@ fn maintenance(app: &mut GameManager, ui: &mut Ui<'_>) {
                             .muted()
                             .truncate();
                     });
-                    if ui.button("Open log").small().outline().clicked() {
-                        open_log = true;
-                    }
-                    if ui
-                        .button("Clear log")
-                        .small()
+                    if control_icon_button(ui, IconName::FileText, "Open log")
                         .outline()
-                        .disabled(busy)
                         .clicked()
                     {
+                        open_log = true;
+                    }
+                    if ui.button("Clear log").outline().disabled(busy).clicked() {
                         clear_log = true;
                     }
                 });
@@ -706,34 +717,16 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
     let busy = app.busy.is_some();
     let effective_chrome = app.custom_title_bar;
     let mut next = preferences;
-    next.card_width = next.card_width.clamp(MIN_CARD_WIDTH, MAX_CARD_WIDTH);
     let mut changed = false;
 
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
-        section_label(ui, "Library");
-        ui.card().children(|ui| {
-            setting_row(
-                ui,
-                "Card size",
-                Some("Width of artwork cards; also adjustable below the library grid."),
-                |ui| {
-                    ui.row().items_center().gap(8).children(|ui| {
-                        if card_size_slider(ui, &mut next.card_width, busy) {
-                            changed = true;
-                        }
-                        ui.text(format!("{} px", next.card_width)).text_sm().muted();
-                    });
-                },
-            );
-        });
-
         section_label(ui, "Launch");
         ui.card().children(|ui| {
             ui.column().w_fill().children(|ui| {
                 setting_row(
                     ui,
                     "Record launch output",
-                    Some("Writes runner output and launch diagnostics to the game's profile."),
+                    Some("Save runner output and launch diagnostics in the game profile."),
                     |ui| {
                         if ui
                             .switch(&mut next.record_logs, "")
@@ -749,7 +742,7 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
                 setting_row(
                     ui,
                     "Log level",
-                    Some("Verbosity of the application's diagnostic log."),
+                    Some("Verbosity of the diagnostic log."),
                     |ui| {
                         if ui
                             .select(&mut next.log_level, &LEVELS)
@@ -770,13 +763,12 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
             setting_row(
                 ui,
                 "Default depth",
-                Some("New scans start at this folder depth; the scan dialog can override it."),
+                Some("Starting depth for new scans; the scan dialog can override it."),
                 |ui| {
+                    let value_width = ui.theme().control_height;
                     ui.row().items_center().gap(CONTROL_GAP).children(|ui| {
-                        if ui
-                            .button("−")
-                            .small()
-                            .outline()
+                        if control_icon_button(ui, IconName::Minus, "Decrease default depth")
+                            .ghost()
                             .disabled(next.scan.depth == 0 || busy)
                             .clicked()
                         {
@@ -785,12 +777,10 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
                         }
                         ui.text(next.scan.depth)
                             .mono()
-                            .w(24)
+                            .w(value_width)
                             .text_align(cpui::Align::Center);
-                        if ui
-                            .button("+")
-                            .small()
-                            .outline()
+                        if control_icon_button(ui, IconName::Plus, "Increase default depth")
+                            .ghost()
                             .disabled(next.scan.depth >= MAX_DEPTH || busy)
                             .clicked()
                         {
@@ -805,7 +795,7 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
         section_label(ui, "Window");
         ui.card().children(|ui| {
             let description = if next.custom_title_bar == effective_chrome {
-                "The title bar and window buttons are drawn by the application."
+                "Drawn by the application."
             } else {
                 "Restart GameManager to apply the new title bar."
             };
@@ -832,11 +822,7 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
     });
 
     if changed && app.busy.is_none() {
-        app.dispatch_message(
-            Message::SavePreferences(next),
-            MessageJob::Preferences,
-            "Saving preferences…",
-        );
+        app.save_preferences_with(next);
     }
 }
 
