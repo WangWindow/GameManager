@@ -8,8 +8,8 @@ use gamemanager_api::{Level, MAX_CARD_WIDTH, MAX_DEPTH, MIN_CARD_WIDTH, Message}
 
 use crate::app::{GameManager, ManageTab};
 use crate::design::{
-    CONTROL_GAP, PAGE_PADDING, ROW_GAP, ROW_PADDING_Y, SECTION_GAP, page_header, section_label,
-    setting_row,
+    CONTROL_GAP, PAGE_PADDING, ROW_GAP, ROW_PADDING_Y, SECTION_GAP, card_size_slider, page_header,
+    section_label, setting_row,
 };
 use crate::jobs::MessageJob;
 
@@ -667,13 +667,7 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
                 Some("Width of artwork cards; also adjustable below the library grid."),
                 |ui| {
                     ui.row().items_center().gap(8).children(|ui| {
-                        if ui
-                            .slider(&mut next.card_width, MIN_CARD_WIDTH..=MAX_CARD_WIDTH)
-                            .step(8)
-                            .w(180)
-                            .disabled(busy)
-                            .changed()
-                        {
+                        if card_size_slider(ui, &mut next.card_width, busy) {
                             changed = true;
                         }
                         ui.text(format!("{} px", next.card_width)).text_sm().muted();

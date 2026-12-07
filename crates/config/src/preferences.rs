@@ -16,11 +16,11 @@ pub enum LibrarySort {
 }
 
 /// Default logical width of a library card.
-pub const DEFAULT_CARD_WIDTH: u16 = 216;
+pub const DEFAULT_CARD_WIDTH: u16 = 192;
 /// Narrowest library card.
-pub const MIN_CARD_WIDTH: u16 = 144;
+pub const MIN_CARD_WIDTH: u16 = 128;
 /// Widest library card.
-pub const MAX_CARD_WIDTH: u16 = 336;
+pub const MAX_CARD_WIDTH: u16 = 256;
 
 /// Durable application settings, including defaults for new scans.
 ///

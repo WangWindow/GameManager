@@ -165,16 +165,7 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                     .gap(ROW_GAP)
                     .children(|ui| {
                         ui.text("Card size").text_sm().muted();
-                        if ui
-                            .slider(
-                                &mut card_width,
-                                gamemanager_api::MIN_CARD_WIDTH..=gamemanager_api::MAX_CARD_WIDTH,
-                            )
-                            .step(8)
-                            .w(180)
-                            .disabled(busy)
-                            .changed()
-                        {
+                        if crate::design::card_size_slider(ui, &mut card_width, busy) {
                             card_width_changed = true;
                         }
                         ui.text(format!("{card_width} px")).text_sm().muted();

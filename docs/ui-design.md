@@ -52,9 +52,11 @@ labels are `text_sm().muted()` and sit above a card, not inside it.
   badge over the cover, and the game name centered beneath it. Hover darkens
   the cover and reveals Play or Set up plus Edit; double-click also launches.
   Remove and the launch log live in **Edit game**, together with the profile
-  folder shortcut. A slider below the grid adjusts the card width; the same
-  slider appears in **Manage > Settings > Library**. The grid gap is 12px and
-  the final add tile follows the same card metrics.
+  folder shortcut. A slider below the grid adjusts the card width from 128 to
+  256 px in 32 px steps; the track has no filled progress or tick marks and
+  shows only the current size. The same slider appears in
+  **Manage > Settings > Library**. The grid gap is 12px and the final add tile
+  follows the same card metrics.
 - **Management:** page title and description, then grouped cards with rows and
   separators. Secondary actions are small outline or ghost buttons.
 - **Settings:** label-and-control rows. A switch carries the accessible name
