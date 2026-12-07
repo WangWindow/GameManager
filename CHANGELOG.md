@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.12.1] - 2026-12-07
+
+- chore(release): prepare 0.12.1 (382c0b3)
+- feat(ui): add compact card and list library views (d20614c)
+- style(ui): replace editor descriptions with compact tooltips (75f0d0e)
+- fix(ui): center settings rows and controls (8a32897)
+- feat(ui): align management and game settings with the winc settings style (f35b150)
+- style(ui): simplify the card-size slider (487abfb)
+- feat(storage): move the library to SQLite with UUID profiles (75f8b0c)
+- feat(ui): refine library sizing and game actions (2113868)
+- feat(library): adopt Playnite-style covers and extract EXE icons (026c3b4)
+
+
 ## [0.12.0] - 2026-12-06
 
 - docs: prepare the 0.12.0 release (db3bd3c)
