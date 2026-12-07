@@ -137,16 +137,21 @@ pub(crate) fn setting_row(
 ) {
     ui.row()
         .w_fill()
+        .min_h(54)
         .items_center()
         .gap(ROW_GAP)
-        .py(ROW_PADDING_Y)
         .children(|ui| {
-            ui.column().gap(2).w_fill().children(|ui| {
+            ui.column().gap(2).w_fill().self_center().children(|ui| {
                 ui.text(title);
                 if let Some(description) = description {
                     ui.text(description).text_sm().muted();
                 }
             });
-            control(ui);
+            ui.row()
+                .w_fill()
+                .min_h(32)
+                .items_center()
+                .justify_end()
+                .children(control);
         });
 }
