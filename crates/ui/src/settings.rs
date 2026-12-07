@@ -8,8 +8,8 @@ use gamemanager_api::{Level, MAX_CARD_WIDTH, MAX_DEPTH, MIN_CARD_WIDTH, Message}
 
 use crate::app::{GameManager, ManageTab};
 use crate::design::{
-    CONTROL_GAP, PAGE_PADDING, ROW_GAP, ROW_PADDING_Y, SECTION_GAP, card_size_slider, page_header,
-    section_label, setting_row,
+    CONTROL_GAP, PAGE_PADDING, ROW_GAP, ROW_PADDING_Y, SECTION_GAP, breadcrumb, card_size_slider,
+    nav_item, section_label, setting_row,
 };
 use crate::jobs::MessageJob;
 
@@ -21,18 +21,97 @@ const LEVELS: [(Level, &str); 5] = [
     (Level::Trace, "Trace"),
 ];
 
-/// Shows the selected management page; the page tabs live in the app header.
+const MANAGE_PAGES: [(ManageTab, IconName, &str, &str); 5] = [
+    (
+        ManageTab::Components,
+        IconName::Modules,
+        "Components",
+        "Shared runners, Wine prefixes, and the tools used to start games.",
+    ),
+    (
+        ManageTab::Python,
+        IconName::Code,
+        "Python",
+        "Managed interpreter and virtual environment used by Python games.",
+    ),
+    (
+        ManageTab::Profiles,
+        IconName::User,
+        "Profiles",
+        "Per-game saves and configuration directories kept after removal.",
+    ),
+    (
+        ManageTab::Maintenance,
+        IconName::Wrench,
+        "Maintenance",
+        "Data locations, the diagnostic log, and cleanup actions.",
+    ),
+    (
+        ManageTab::Settings,
+        IconName::Gear,
+        "Settings",
+        "Preferences for the library, launching, scanning, and the application window.",
+    ),
+];
+
+/// Shows management pages in a settings-style sidebar and breadcrumb layout.
 pub(crate) fn manage(app: &mut GameManager, ui: &mut Ui<'_>) {
-    ui.column()
+    let query = app.manage_search.trim().to_lowercase();
+    let pages: Vec<_> = MANAGE_PAGES
+        .iter()
+        .filter(|(_, _, label, _)| label.to_lowercase().contains(&query))
+        .collect();
+    let selected = pages
+        .iter()
+        .find(|page| page.0 == app.manage)
+        .or_else(|| pages.first())
+        .map(|(tab, _, _, _)| *tab);
+    let Some(selected) = selected else {
+        ui.column()
+            .w_fill()
+            .h_fill()
+            .p(PAGE_PADDING)
+            .children(|ui| {
+                ui.card().children(|ui| {
+                    ui.text("No matching management pages.").text_sm().muted();
+                });
+            });
+        app.manage_search.clear();
+        return;
+    };
+    app.manage = selected;
+
+    ui.row()
         .w_fill()
         .h_fill()
         .p(PAGE_PADDING)
-        .children(|ui| match app.manage {
-            ManageTab::Components => components(app, ui),
-            ManageTab::Python => python(app, ui),
-            ManageTab::Profiles => profiles(app, ui),
-            ManageTab::Maintenance => maintenance(app, ui),
-            ManageTab::Settings => settings(app, ui),
+        .gap(SECTION_GAP)
+        .children(|ui| {
+            ui.card().w(240).h_fill().children(|ui| {
+                ui.text_input(&mut app.manage_search)
+                    .icon(IconName::Search)
+                    .placeholder("Search settings")
+                    .w_fill();
+                for (tab, icon, label, _) in &pages {
+                    if nav_item(ui, *icon, label, *tab == selected) {
+                        app.manage = *tab;
+                    }
+                }
+            });
+            ui.column().w_fill().h_fill().gap(ROW_GAP).children(|ui| {
+                let page = MANAGE_PAGES
+                    .iter()
+                    .find(|(tab, _, _, _)| *tab == selected)
+                    .unwrap();
+                breadcrumb(ui, "Manage", page.2, page.3);
+                ui.scroll().w_fill().h_fill().children(|ui| match selected {
+                    ManageTab::Components => components(app, ui),
+                    ManageTab::Python => python(app, ui),
+                    ManageTab::Profiles => profiles(app, ui),
+                    ManageTab::Maintenance => maintenance(app, ui),
+                    ManageTab::Settings => settings(app, ui),
+                });
+            });
         });
 }
 
@@ -78,12 +157,6 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
     }
 
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
-        page_header(
-            ui,
-            "Components",
-            "Shared runners, Wine prefixes, and the tools used to start games.",
-        );
-
         section_label(ui, "Shared components");
         ui.card().children(|ui| {
             ui.column().w_fill().children(|ui| {
@@ -364,11 +437,6 @@ fn python(app: &mut GameManager, ui: &mut Ui<'_>) {
     let busy = app.busy.is_some();
     let mut install = false;
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
-        page_header(
-            ui,
-            "Python",
-            "Managed interpreter and virtual environment used by Python games.",
-        );
         section_label(ui, "Runtime");
         ui.card().children(|ui| {
             ui.row()
@@ -436,11 +504,6 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut delete = None;
 
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
-        page_header(
-            ui,
-            "Profiles",
-            "Per-game saves and configuration directories kept after removal.",
-        );
         ui.row().w_fill().items_center().children(|ui| {
             section_label(ui, "Stored profiles");
             ui.spacer();
@@ -569,12 +632,6 @@ fn maintenance(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut clear_log = false;
 
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
-        page_header(
-            ui,
-            "Maintenance",
-            "Data locations, the diagnostic log, and cleanup actions.",
-        );
-
         section_label(ui, "Storage");
         ui.card().children(|ui| {
             ui.row()
@@ -653,12 +710,6 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut changed = false;
 
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
-        page_header(
-            ui,
-            "Settings",
-            "Preferences for the library, launching, scanning, and the application window.",
-        );
-
         section_label(ui, "Library");
         ui.card().children(|ui| {
             setting_row(

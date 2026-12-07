@@ -60,14 +60,6 @@ struct HeaderActions {
     preferences_changed: bool,
 }
 
-pub(crate) const MANAGE_TABS: [(ManageTab, &str); 5] = [
-    (ManageTab::Components, "Components"),
-    (ManageTab::Python, "Python"),
-    (ManageTab::Profiles, "Profiles"),
-    (ManageTab::Maintenance, "Maintenance"),
-    (ManageTab::Settings, "Settings"),
-];
-
 /// The one window's presentation state.
 pub(crate) struct GameManager {
     pub(crate) context: Arc<dyn Context>,
@@ -78,6 +70,7 @@ pub(crate) struct GameManager {
     pub(crate) view: View,
     pub(crate) manage: ManageTab,
     pub(crate) search: String,
+    pub(crate) manage_search: String,
     pub(crate) sort: LibrarySort,
     pub(crate) card_width: u16,
     pub(crate) preferences_loaded: bool,
@@ -127,6 +120,7 @@ impl GameManager {
             view: View::Library,
             manage: ManageTab::Components,
             search: String::new(),
+            manage_search: String::new(),
             sort: LibrarySort::Title,
             card_width: DEFAULT_CARD_WIDTH,
             preferences_loaded: false,
@@ -679,14 +673,14 @@ impl GameManager {
                     chrome::window_controls(ui);
                 }
             });
-        ui.row()
-            .w_fill()
-            .h(NAV_BAR_HEIGHT)
-            .items_center()
-            .gap(ROW_GAP)
-            .px(WINDOW_MARGIN)
-            .children(|ui| {
-                if library {
+        if library {
+            ui.row()
+                .w_fill()
+                .h(NAV_BAR_HEIGHT)
+                .items_center()
+                .gap(ROW_GAP)
+                .px(WINDOW_MARGIN)
+                .children(|ui| {
                     ui.text_input(&mut self.search)
                         .icon(IconName::Search)
                         .placeholder("Search games")
@@ -701,10 +695,8 @@ impl GameManager {
                     {
                         actions.preferences_changed = true;
                     }
-                } else {
-                    ui.tabs(&mut self.manage, &MANAGE_TABS).line();
-                }
-            });
+                });
+        }
         actions
     }
 

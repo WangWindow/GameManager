@@ -7,6 +7,7 @@ use cpui::{FileDialog, Ui};
 use gamemanager_api::{GameDraft, GameSummary, RunnerKind};
 
 use crate::app::GameManager;
+use crate::design::{CONTROL_GAP, SECTION_GAP, breadcrumb, section_label};
 
 /// Which path a file dialog fills.
 #[derive(Clone, Copy)]
@@ -159,8 +160,14 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut remove = false;
 
     ui.dialog("editor")
-        .title(if is_new { "Add game" } else { "Edit game" })
+        .title(if is_new { "Add game" } else { "Game settings" })
         .children(|ui| {
+            breadcrumb(
+                ui,
+                "GameManager",
+                if is_new { "Add game" } else { "Game settings" },
+                "Fields are validated when you press Save.",
+            );
             if let Some(missing) = &form.recovery_missing {
                 ui.alert(format!(
                     "The recorded entry no longer exists: {}",
@@ -169,151 +176,210 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                 .warning();
             }
             ui.scroll().max_h(460).w_fill().children(|ui| {
-                ui.form().children(|ui| {
-                    ui.field("Title").children(|ui| {
-                        ui.text_input(&mut form.title)
-                            .placeholder("Display name")
-                            .w_fill()
-                            .autofocus()
-                            .disabled(busy);
+                ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
+                    section_label(ui, "Identity");
+                    ui.card().children(|ui| {
+                        ui.column().w_fill().children(|ui| {
+                            form_row(ui, "Title", "", |ui| {
+                                ui.text_input(&mut form.title)
+                                    .placeholder("Display name")
+                                    .w_fill()
+                                    .autofocus()
+                                    .disabled(busy);
+                            });
+                            ui.separator();
+                            form_row(ui, "Entry", "Executable, script, HTML, or a folder.", |ui| {
+                                let changed = ui
+                                    .text_input(&mut form.entry)
+                                    .placeholder("/path/to/game")
+                                    .w_fill()
+                                    .disabled(busy)
+                                    .changed();
+                                if changed && form.title.trim().is_empty() {
+                                    form.title =
+                                        GameSummary::title_for(Path::new(&form.entry));
+                                }
+                                ui.row().w_fill().justify_end().children(|ui| {
+                                    if ui.button("Browse…").small().disabled(busy).clicked() {
+                                        pick = Some(PathPick::Entry);
+                                    }
+                                });
+                            });
+                            ui.separator();
+                            form_row(
+                                ui,
+                                "Working directory",
+                                "Blank uses the entry's folder.",
+                                |ui| {
+                                    ui.text_input(&mut form.root)
+                                        .placeholder("Optional")
+                                        .w_fill()
+                                        .disabled(busy);
+                                    ui.row().w_fill().justify_end().children(|ui| {
+                                        if ui.button("Browse…").small().disabled(busy).clicked()
+                                        {
+                                            pick = Some(PathPick::Root);
+                                        }
+                                    });
+                                },
+                            );
+                            ui.separator();
+                            form_row(
+                                ui,
+                                "Cover",
+                                "Optional image, or a Windows EXE to use its embedded icon.",
+                                |ui| {
+                                    ui.text_input(&mut form.cover_text)
+                                        .placeholder("Optional image or .exe")
+                                        .w_fill()
+                                        .disabled(busy);
+                                    ui.row().w_fill().justify_end().children(|ui| {
+                                        if ui.button("Browse…").small().disabled(busy).clicked()
+                                        {
+                                            pick = Some(PathPick::Cover);
+                                        }
+                                    });
+                                },
+                            );
+                        });
                     });
-                    ui.field("Entry")
-                        .description("Executable, script, HTML, or a folder.")
-                        .children(|ui| {
-                            let changed = ui
-                                .text_input(&mut form.entry)
-                                .placeholder("/path/to/game")
-                                .w_fill()
-                                .disabled(busy)
-                                .changed();
-                            if changed && form.title.trim().is_empty() {
-                                form.title = GameSummary::title_for(Path::new(&form.entry));
+
+                    section_label(ui, "Launch");
+                    ui.card().children(|ui| {
+                        ui.column().w_fill().children(|ui| {
+                            form_row(ui, "Runner", "", |ui| {
+                                if ui
+                                    .select(&mut form.runner, &RUNNERS)
+                                    .w_fill()
+                                    .disabled(busy)
+                                    .changed()
+                                {
+                                    form.runner_changed = true;
+                                }
+                                if !form.runner_changed && form.id.is_none() {
+                                    ui.text(
+                                        "The runner is inferred from the entry until you change it.",
+                                    )
+                                    .text_sm()
+                                    .muted();
+                                }
+                            });
+                            if form.runner == RunnerKind::Umu {
+                                ui.separator();
+                                form_row(
+                                    ui,
+                                    "Wine prefix",
+                                    "The default prefix is used when no named prefix is chosen.",
+                                    |ui| {
+                                        ui.select(&mut selected_prefix, &prefix_options)
+                                            .w_fill()
+                                            .disabled(busy);
+                                    },
+                                );
                             }
-                            if ui.button("Browse…").small().disabled(busy).clicked() {
-                                pick = Some(PathPick::Entry);
+                            if form.runner == RunnerKind::External {
+                                ui.separator();
+                                form_row(
+                                    ui,
+                                    "External command",
+                                    "Bare names resolve through PATH.",
+                                    |ui| {
+                                        ui.text_input(&mut form.command)
+                                            .placeholder("/usr/bin/program")
+                                            .w_fill()
+                                            .disabled(busy);
+                                        ui.row().w_fill().justify_end().children(|ui| {
+                                            if ui.button("Browse…").small().disabled(busy).clicked()
+                                            {
+                                                pick = Some(PathPick::Command);
+                                            }
+                                        });
+                                    },
+                                );
                             }
+                            ui.separator();
+                            form_row(
+                                ui,
+                                "Arguments",
+                                "One literal argument per line.",
+                                |ui| {
+                                    ui.text_input(&mut form.arguments)
+                                        .placeholder("--fullscreen")
+                                        .multiline(3)
+                                        .w_fill()
+                                        .disabled(busy);
+                                },
+                            );
                         });
-                    ui.field("Working directory")
-                        .description("Blank uses the entry's folder.")
-                        .children(|ui| {
-                            ui.text_input(&mut form.root)
-                                .placeholder("Optional")
-                                .w_fill()
-                                .disabled(busy);
-                            if ui.button("Browse…").small().disabled(busy).clicked() {
-                                pick = Some(PathPick::Root);
-                            }
-                        });
+                    });
+
                     if let Some(profile) = &form.profile {
                         let exists = profile.is_dir();
-                        ui.field("Profile")
-                            .description(if exists {
-                                "Saves and configuration created by the game."
-                            } else {
-                                "Created when the game first starts."
-                            })
-                            .children(|ui| {
-                                ui.text(profile.display())
-                                    .mono()
-                                    .text_sm()
-                                    .muted()
-                                    .truncate()
-                                    .w_fill();
-                                if ui
-                                    .button("Open folder")
-                                    .small()
-                                    .outline()
-                                    .disabled(!exists || busy)
-                                    .clicked()
-                                {
-                                    open_profile = true;
-                                }
-                            });
-                    }
-                    ui.field("Cover")
-                        .description("Optional image, or a Windows EXE to use its embedded icon.")
-                        .children(|ui| {
-                            ui.text_input(&mut form.cover_text)
-                                .placeholder("Optional image or .exe")
-                                .w_fill()
-                                .disabled(busy);
-                            if ui.button("Browse…").small().disabled(busy).clicked() {
-                                pick = Some(PathPick::Cover);
-                            }
+                        section_label(ui, "Storage");
+                        ui.card().children(|ui| {
+                            form_row(
+                                ui,
+                                "Profile",
+                                if exists {
+                                    "Saves and configuration created by the game."
+                                } else {
+                                    "Created when the game first starts."
+                                },
+                                |ui| {
+                                    ui.text(profile.display())
+                                        .mono()
+                                        .text_sm()
+                                        .muted()
+                                        .truncate()
+                                        .w_fill();
+                                    ui.row().w_fill().justify_end().children(|ui| {
+                                        if ui
+                                            .button("Open folder")
+                                            .small()
+                                            .outline()
+                                            .disabled(!exists || busy)
+                                            .clicked()
+                                        {
+                                            open_profile = true;
+                                        }
+                                    });
+                                },
+                            );
                         });
-                    ui.field("Arguments")
-                        .description("One literal argument per line.")
-                        .children(|ui| {
-                            ui.text_input(&mut form.arguments)
-                                .placeholder("--fullscreen")
-                                .multiline(3)
+                    }
+
+                    if !is_new {
+                        section_label(ui, "Maintenance");
+                        ui.card().children(|ui| {
+                            ui.row()
                                 .w_fill()
-                                .disabled(busy);
+                                .items_center()
+                                .gap(CONTROL_GAP)
+                                .children(|ui| {
+                                    if ui.button("Open launch log").small().outline().clicked() {
+                                        open_log = true;
+                                    }
+                                    ui.spacer();
+                                    if ui
+                                        .button("Remove from library")
+                                        .small()
+                                        .ghost()
+                                        .disabled(busy)
+                                        .clicked()
+                                    {
+                                        remove = true;
+                                    }
+                                });
                         });
-                    ui.field("Runner").children(|ui| {
-                        if ui
-                            .select(&mut form.runner, &RUNNERS)
-                            .w_fill()
-                            .disabled(busy)
-                            .changed()
-                        {
-                            form.runner_changed = true;
-                        }
-                    });
-                    if form.runner == RunnerKind::Umu {
-                        ui.field("Wine prefix")
-                            .description(
-                                "The default prefix is used when no named prefix is chosen.",
-                            )
-                            .children(|ui| {
-                                ui.select(&mut selected_prefix, &prefix_options)
-                                    .w_fill()
-                                    .disabled(busy);
-                            });
-                    }
-                    if form.runner == RunnerKind::External {
-                        ui.field("External command")
-                            .description("Bare names resolve through PATH.")
-                            .children(|ui| {
-                                ui.text_input(&mut form.command)
-                                    .placeholder("/usr/bin/program")
-                                    .w_fill()
-                                    .disabled(busy);
-                                if ui.button("Browse…").small().disabled(busy).clicked() {
-                                    pick = Some(PathPick::Command);
-                                }
-                            });
-                    }
-                    if !form.runner_changed && form.id.is_none() {
-                        ui.text("The runner is inferred from the entry until you change it.")
-                            .text_sm()
-                            .muted();
                     }
                 });
             });
-            if !is_new {
-                ui.separator();
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    if ui.button("Open launch log").small().outline().clicked() {
-                        open_log = true;
-                    }
-                    ui.spacer();
-                    if ui
-                        .button("Remove from library")
-                        .small()
-                        .ghost()
-                        .disabled(busy)
-                        .clicked()
-                    {
-                        remove = true;
-                    }
-                });
-            }
-            let can_save = !form.title.trim().is_empty() && !form.entry.trim().is_empty();
             ui.row().w_fill().justify_end().gap(8).children(|ui| {
                 if ui.button("Cancel").outline().disabled(busy).clicked() {
                     cancel = true;
                 }
+                let can_save =
+                    !form.title.trim().is_empty() && !form.entry.trim().is_empty();
                 if ui
                     .button("Save")
                     .primary()
@@ -375,6 +441,24 @@ fn dialog_for(pick: PathPick) -> FileDialog {
             ),
         PathPick::Command => FileDialog::open_file().title("Choose external command"),
     }
+}
+
+/// Draws a settings-style label and control row used by the game editor.
+fn form_row(ui: &mut Ui<'_>, label: &str, description: &str, control: impl FnOnce(&mut Ui<'_>)) {
+    ui.row()
+        .w_fill()
+        .items_start()
+        .gap(12)
+        .py(6)
+        .children(|ui| {
+            ui.column().w(116).gap(2).children(|ui| {
+                ui.text(label);
+                if !description.is_empty() {
+                    ui.text(description).text_sm().muted();
+                }
+            });
+            ui.column().w_fill().gap(6).children(control);
+        });
 }
 
 fn apply_pick(form: &mut EditorForm, pick: PathPick, path: &Path) {

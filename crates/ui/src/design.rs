@@ -5,7 +5,7 @@
 //! set of gaps. Sizes are logical pixels; text and control heights still come
 //! from CPUI's theme so system text scaling keeps working.
 
-use cpui::{Style, Ui};
+use cpui::{CursorIcon, IconName, Style, Ui};
 use gamemanager_api::{MAX_CARD_WIDTH, MIN_CARD_WIDTH};
 
 /// Horizontal window inset for the top bar, navigation row, page body and
@@ -69,10 +69,56 @@ pub(crate) fn card_size_slider(ui: &mut Ui<'_>, value: &mut u16, disabled: bool)
     changed
 }
 
-/// Draws the standard page title and one-line description.
-pub(crate) fn page_header(ui: &mut Ui<'_>, title: &str, description: &str) {
+/// Draws one sidebar navigation row and reports whether it was clicked.
+pub(crate) fn nav_item(ui: &mut Ui<'_>, icon: IconName, label: &str, selected: bool) -> bool {
+    let theme = ui.theme();
+    let background = if selected {
+        theme.secondary
+    } else {
+        theme.background.alpha(0.0)
+    };
+    let style = Style::row()
+        .w_fill()
+        .h(34)
+        .items_center()
+        .gap(10)
+        .px(10)
+        .rounded(theme.radius)
+        .bg(background);
+    let (_, response) = ui
+        .container(style)
+        .hover(|style| {
+            style.bg(if selected {
+                theme.secondary
+            } else {
+                theme.muted
+            })
+        })
+        .children_with_response(|ui| {
+            ui.icon(icon).text_color(if selected {
+                theme.foreground
+            } else {
+                theme.muted_foreground
+            });
+            ui.text(label);
+        });
+    if response.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    response.clicked()
+}
+
+/// Draws a `Parent > Current` breadcrumb with a one-line description.
+pub(crate) fn breadcrumb(ui: &mut Ui<'_>, parent: &str, current: &str, description: &str) {
+    let theme = ui.theme();
     ui.column().w_fill().gap(2).children(|ui| {
-        ui.heading(title);
+        ui.row().items_center().gap(6).children(|ui| {
+            ui.text(parent).text_sm().muted();
+            ui.icon(IconName::ChevronRight)
+                .size(theme.font_size_sm)
+                .text_color(theme.muted_foreground);
+            ui.text(current).font_semibold();
+        });
         ui.text(description).text_sm().muted();
     });
 }

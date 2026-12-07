@@ -57,9 +57,12 @@ labels are `text_sm().muted()` and sit above a card, not inside it.
   shows only the current size. The same slider appears in
   **Manage > Settings > Library**. The grid gap is 12px and the final add tile
   follows the same card metrics.
-- **Management:** page title and description, then grouped cards with rows and
-  separators. Secondary actions are small outline or ghost buttons.
-- **Settings:** label-and-control rows. A switch carries the accessible name
+- **Management:** a settings-style sidebar with search and icon navigation,
+  a `Manage > Page` breadcrumb, then grouped cards with rows and separators.
+  Secondary actions are small outline or ghost buttons.
+- **Game settings:** a centered dialog with breadcrumb, grouped cards, and
+  label-and-control rows. Remove and the launch log live under Maintenance in
+  that dialog. A switch carries the accessible name
   even when its visible label is omitted; selects and steppers align at the
   right. A changed title-bar mode shows `Restart to apply` until the next start.
 - **Destructive actions:** quiet in lists; the confirmation dialog carries the
