@@ -8,8 +8,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use cpui::{App, AppControl, Bitmap, IconName, Tone, Ui, Waker};
 
 use gamemanager_api::{
-    ApiError, CardSize, Context, Event, LaunchExit, LibrarySort, Message, OperationProgress,
-    ProfileSummary, RunnerKind, Snapshot,
+    ApiError, Context, DEFAULT_CARD_WIDTH, Event, LaunchExit, LibrarySort, Message,
+    OperationProgress, ProfileSummary, RunnerKind, Snapshot,
 };
 
 use crate::chrome;
@@ -79,7 +79,7 @@ pub(crate) struct GameManager {
     pub(crate) manage: ManageTab,
     pub(crate) search: String,
     pub(crate) sort: LibrarySort,
-    pub(crate) card_size: CardSize,
+    pub(crate) card_width: u16,
     pub(crate) preferences_loaded: bool,
     pub(crate) busy: Option<String>,
     pub(crate) progress: Option<OperationProgress>,
@@ -128,7 +128,7 @@ impl GameManager {
             manage: ManageTab::Components,
             search: String::new(),
             sort: LibrarySort::Title,
-            card_size: CardSize::Medium,
+            card_width: DEFAULT_CARD_WIDTH,
             preferences_loaded: false,
             busy: None,
             progress: None,
@@ -172,7 +172,7 @@ impl GameManager {
         app.custom_title_bar = custom_title_bar;
         if let Some(snapshot) = snapshot {
             app.sort = snapshot.preferences.sort;
-            app.card_size = snapshot.preferences.card_size;
+            app.card_width = snapshot.preferences.card_width;
             app.preferences_loaded = true;
             app.snapshot = Some(snapshot);
         }
@@ -195,7 +195,7 @@ impl GameManager {
                     Ok(snapshot) => {
                         if !self.preferences_loaded {
                             self.sort = snapshot.preferences.sort;
-                            self.card_size = snapshot.preferences.card_size;
+                            self.card_width = snapshot.preferences.card_width;
                             self.preferences_loaded = true;
                         }
                         let ids: std::collections::HashSet<u64> =
@@ -427,6 +427,27 @@ impl GameManager {
         self.progress = None;
         self.error = None;
         jobs::load_snapshot(self.context.clone(), self.tx.clone(), waker);
+    }
+
+    /// Persists the library presentation preferences.
+    pub(crate) fn save_preferences(&mut self) {
+        if self.busy.is_some() {
+            return;
+        }
+        let Some(mut preferences) = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.preferences.clone())
+        else {
+            return;
+        };
+        preferences.sort = self.sort;
+        preferences.card_width = self.card_width;
+        self.dispatch_message(
+            Message::SavePreferences(preferences),
+            MessageJob::Preferences,
+            "Saving preferences…",
+        );
     }
 
     pub(crate) fn dispatch_message(
@@ -671,20 +692,6 @@ impl GameManager {
                         .placeholder("Search games")
                         .w(280);
                     ui.spacer();
-                    let previous_size = self.card_size;
-                    ui.row().disabled(busy).children(|ui| {
-                        ui.segmented(&mut self.card_size)
-                            .small()
-                            .aria_label("Card size")
-                            .children(|group| {
-                                for size in CardSize::ALL {
-                                    group.item(size, size.label());
-                                }
-                            });
-                    });
-                    if self.card_size != previous_size {
-                        actions.preferences_changed = true;
-                    }
                     ui.text("Sort").text_sm().muted();
                     if ui
                         .select(&mut self.sort, &SORTS)
@@ -751,21 +758,8 @@ impl GameManager {
         if actions.scan {
             self.open_scan(ui);
         }
-        if actions.preferences_changed
-            && self.busy.is_none()
-            && let Some(preferences) = self
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.preferences.clone())
-        {
-            let mut preferences = preferences;
-            preferences.sort = self.sort;
-            preferences.card_size = self.card_size;
-            self.dispatch_message(
-                Message::SavePreferences(preferences),
-                MessageJob::Preferences,
-                "Saving preferences…",
-            );
+        if actions.preferences_changed {
+            self.save_preferences();
         }
         if actions.refresh {
             self.load_snapshot();
@@ -945,14 +939,14 @@ mod render_tests {
     }
 
     #[test]
-    fn library_card_sizes_render_offscreen() {
-        for (size, variable) in [
-            (CardSize::Small, "CPUI_SMALL_SNAPSHOT"),
-            (CardSize::Large, "CPUI_LARGE_SNAPSHOT"),
+    fn library_card_widths_render_offscreen() {
+        for (width, variable) in [
+            (gamemanager_api::MIN_CARD_WIDTH, "CPUI_SMALL_SNAPSHOT"),
+            (gamemanager_api::MAX_CARD_WIDTH, "CPUI_LARGE_SNAPSHOT"),
         ] {
             let mut app = GameManager::new(Arc::new(UnusedContext));
             app.snapshot = Some(snapshot());
-            app.card_size = size;
+            app.card_width = width;
             let (target, _) = render(app);
             if let Ok(path) = std::env::var(variable) {
                 write_ppm(&target, &path);
@@ -1072,6 +1066,37 @@ mod page_render_tests {
         }
     }
 
+    struct WithEditor(GameManager);
+
+    impl App for WithEditor {
+        fn update(&mut self, app: &mut AppControl<'_>) {
+            self.0.update(app);
+        }
+
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            ui.open_dialog("editor");
+            self.0.ui(ui);
+        }
+    }
+
+    #[test]
+    fn editor_with_profile_actions_renders_offscreen() {
+        let snapshot = super::render_tests::snapshot();
+        let game = snapshot.games[0].clone();
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(snapshot);
+        app.editor = Some(EditorForm::from_game(&game));
+        let mut app = WithEditor(app);
+        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
+        let mut context = cpui::Context::new(cpui::Theme::dark());
+        let output = context.frame(&mut target, &mut app);
+        assert!(output.damaged > 0.0);
+        context.frame(&mut target, &mut app);
+        if let Ok(path) = std::env::var("CPUI_EDITOR_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+
     #[test]
     fn python_page_renders_offscreen() {
         let mut app = GameManager::new(Arc::new(UnusedContext));
@@ -1154,10 +1179,12 @@ mod state_tests {
     fn the_initial_snapshot_prefills_sort_and_chrome() {
         let mut snapshot = super::render_tests::snapshot();
         snapshot.preferences.sort = LibrarySort::Runner;
+        let card_width = snapshot.preferences.card_width;
         let app = GameManager::with_initial(Arc::new(UnusedContext), Some(snapshot), true);
         assert!(app.custom_title_bar);
         assert!(app.preferences_loaded);
         assert_eq!(app.sort, LibrarySort::Runner);
+        assert_eq!(app.card_width, card_width);
         assert!(app.snapshot.is_some());
     }
 

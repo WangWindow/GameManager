@@ -4,7 +4,7 @@ use std::path::Path;
 
 use cpui::{FileDialog, FileDialogOutcome, IconName, Ui};
 
-use gamemanager_api::{CardSize, Level, MAX_DEPTH, Message};
+use gamemanager_api::{Level, MAX_CARD_WIDTH, MAX_DEPTH, MIN_CARD_WIDTH, Message};
 
 use crate::app::{GameManager, ManageTab};
 use crate::design::{
@@ -644,6 +644,7 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
     let busy = app.busy.is_some();
     let effective_chrome = app.custom_title_bar;
     let mut next = preferences;
+    next.card_width = next.card_width.clamp(MIN_CARD_WIDTH, MAX_CARD_WIDTH);
     let mut changed = false;
 
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
@@ -658,21 +659,19 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
             setting_row(
                 ui,
                 "Card size",
-                Some("Artwork size in the library grid, also adjustable from the library header."),
+                Some("Width of artwork cards; also adjustable below the library grid."),
                 |ui| {
-                    ui.row().disabled(busy).children(|ui| {
+                    ui.row().items_center().gap(8).children(|ui| {
                         if ui
-                            .segmented(&mut next.card_size)
-                            .small()
-                            .aria_label("Card size")
-                            .children(|group| {
-                                for size in CardSize::ALL {
-                                    group.item(size, size.label());
-                                }
-                            })
+                            .slider(&mut next.card_width, MIN_CARD_WIDTH..=MAX_CARD_WIDTH)
+                            .step(8)
+                            .w(180)
+                            .disabled(busy)
+                            .changed()
                         {
                             changed = true;
                         }
+                        ui.text(format!("{} px", next.card_width)).text_sm().muted();
                     });
                 },
             );

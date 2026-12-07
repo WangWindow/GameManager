@@ -5,7 +5,7 @@ use cpui::{Align, Bitmap, Color, IconName, Style, Ui};
 use gamemanager_api::{GameSummary, LibrarySort};
 
 use crate::app::GameManager;
-use crate::design::{CONTROL_GAP, PAGE_PADDING, SECTION_GAP};
+use crate::design::{CONTROL_GAP, PAGE_PADDING, ROW_GAP, SECTION_GAP};
 
 const GAP: f32 = SECTION_GAP;
 const CARD_PADDING: f32 = 12.0;
@@ -26,16 +26,18 @@ struct CardView {
     busy: bool,
 }
 
-fn card_metrics(size: gamemanager_api::CardSize) -> CardMetrics {
+fn card_metrics(card_width: u16) -> CardMetrics {
     // Portrait covers, like Playnite's grid. The decoded cover is 3:4.
-    let (width, height, cover_width, cover_height) = match size {
-        gamemanager_api::CardSize::Small => (168.0, 244.0, 144.0, 192.0),
-        gamemanager_api::CardSize::Medium => (216.0, 308.0, 192.0, 256.0),
-        gamemanager_api::CardSize::Large => (264.0, 372.0, 240.0, 320.0),
-    };
+    let width = f32::from(card_width.clamp(
+        gamemanager_api::MIN_CARD_WIDTH,
+        gamemanager_api::MAX_CARD_WIDTH,
+    ));
+    let cover_width = width - 2.0 * CARD_PADDING;
+    let cover_height = (cover_width * 4.0 / 3.0).round();
+    let title_and_padding = 2.0 * CARD_PADDING + 20.0 + 8.0;
     CardMetrics {
         width,
-        height,
+        height: cover_height + title_and_padding,
         cover_width,
         cover_height,
     }
@@ -54,7 +56,11 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
         return;
     };
     let indices = visible_indices(snapshot, &app.search, app.sort);
-    let metrics = card_metrics(app.card_size);
+    let mut card_width = app.card_width.clamp(
+        gamemanager_api::MIN_CARD_WIDTH,
+        gamemanager_api::MAX_CARD_WIDTH,
+    );
+    let metrics = card_metrics(card_width);
     let covers = &app.covers;
     let hovered_game = app.hovered_game;
     let mut next_hovered = None;
@@ -62,9 +68,8 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut retry = false;
     let mut play = None;
     let mut edit = None;
-    let mut remove = None;
-    let mut log = None;
     let mut setup = false;
+    let mut card_width_changed = false;
 
     ui.column()
         .w_fill()
@@ -125,8 +130,6 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                                             |action| match action {
                                                 Action::Play => play = Some(game.id),
                                                 Action::Edit => edit = Some(game.id),
-                                                Action::Remove => remove = Some(game.id),
-                                                Action::Log => log = Some(game.id),
                                                 Action::Setup => setup = true,
                                             },
                                         );
@@ -156,23 +159,40 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                             }
                         });
                     });
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(ROW_GAP)
+                    .children(|ui| {
+                        ui.text("Card size").text_sm().muted();
+                        if ui
+                            .slider(
+                                &mut card_width,
+                                gamemanager_api::MIN_CARD_WIDTH..=gamemanager_api::MAX_CARD_WIDTH,
+                            )
+                            .step(8)
+                            .w(180)
+                            .disabled(busy)
+                            .changed()
+                        {
+                            card_width_changed = true;
+                        }
+                        ui.text(format!("{card_width} px")).text_sm().muted();
+                    });
             }
         });
 
     app.hovered_game = next_hovered;
+    app.card_width = card_width;
+    if card_width_changed {
+        app.save_preferences();
+    }
 
     if let Some(id) = play {
         app.start_launch(id);
     }
     if let Some(id) = edit {
         app.open_editor(ui, Some(id));
-    }
-    if let Some(id) = remove {
-        app.remove_id = Some(id);
-        ui.open_dialog("remove");
-    }
-    if let Some(id) = log {
-        app.reveal_launch_log(id, ui);
     }
     if setup {
         app.view = crate::app::View::Manage;
@@ -189,8 +209,6 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
 enum Action {
     Play,
     Edit,
-    Remove,
-    Log,
     Setup,
 }
 
@@ -304,29 +322,6 @@ fn card(
                             .clicked()
                         {
                             on(Action::Edit);
-                        }
-                        if ui
-                            .button("Log")
-                            .small()
-                            .outline()
-                            .icon(IconName::FileText)
-                            .icon_only()
-                            .tooltip("Open launch log")
-                            .clicked()
-                        {
-                            on(Action::Log);
-                        }
-                        if ui
-                            .button("Remove")
-                            .small()
-                            .outline()
-                            .icon(IconName::Trash)
-                            .icon_only()
-                            .tooltip("Remove from library")
-                            .disabled(busy)
-                            .clicked()
-                        {
-                            on(Action::Remove);
                         }
                     });
                 });

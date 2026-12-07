@@ -50,9 +50,10 @@ labels are `text_sm().muted()` and sit above a card, not inside it.
   bar.
 - **Library:** Playnite-inspired portrait cards with a 3:4 cover, the runner
   badge over the cover, and the game name centered beneath it. Hover darkens
-  the cover and reveals Play or Set up plus Edit, Log, and Remove; double-click
-  also launches. Card size is a persisted Small/Medium/Large choice in both the
-  library header and **Manage > Settings > Library**. The grid gap is 12px and
+  the cover and reveals Play or Set up plus Edit; double-click also launches.
+  Remove and the launch log live in **Edit game**, together with the profile
+  folder shortcut. A slider below the grid adjusts the card width; the same
+  slider appears in **Manage > Settings > Library**. The grid gap is 12px and
   the final add tile follows the same card metrics.
 - **Management:** page title and description, then grouped cards with rows and
   separators. Secondary actions are small outline or ghost buttons.
@@ -66,6 +67,6 @@ labels are `text_sm().muted()` and sit above a card, not inside it.
 
 Theme and widget-style choices from the previous UI toolkit were removed. The
 remaining preferences are launch logging, log level, scan defaults, library
-sort and card size, and the app-drawn title bar. Existing `library.toml` files
+sort and card width, and the app-drawn title bar. Existing `library.toml` files
 containing the removed `theme`, `style`, `view`, or `compact_grid` keys still
 load: those keys are ignored.

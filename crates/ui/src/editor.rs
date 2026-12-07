@@ -34,6 +34,8 @@ pub(crate) struct EditorForm {
     pub(crate) cover_text: String,
     /// The selected named prefix; `None` keeps the default prefix.
     pub(crate) wine_prefix: Option<String>,
+    /// Existing profile directory, if the game is already stored.
+    pub(crate) profile: Option<PathBuf>,
     /// A moved or missing entry that should be resolved in this editor.
     pub(crate) recovery_missing: Option<PathBuf>,
 }
@@ -53,6 +55,7 @@ impl EditorForm {
             cover: None,
             cover_text: String::new(),
             wine_prefix: None,
+            profile: None,
             recovery_missing: None,
         }
     }
@@ -79,6 +82,7 @@ impl EditorForm {
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             wine_prefix: game.wine_prefix.clone(),
+            profile: Some(game.profile.clone()),
             recovery_missing: None,
         }
     }
@@ -150,6 +154,9 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut cancel = false;
     let mut save = false;
     let mut pick = None;
+    let mut open_log = false;
+    let mut open_profile = false;
+    let mut remove = false;
 
     ui.dialog("editor")
         .title(if is_new { "Add game" } else { "Edit game" })
@@ -197,6 +204,32 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 pick = Some(PathPick::Root);
                             }
                         });
+                    if let Some(profile) = &form.profile {
+                        let exists = profile.is_dir();
+                        ui.field("Profile")
+                            .description(if exists {
+                                "Saves and configuration created by the game."
+                            } else {
+                                "Created when the game first starts."
+                            })
+                            .children(|ui| {
+                                ui.text(profile.display())
+                                    .mono()
+                                    .text_sm()
+                                    .muted()
+                                    .truncate()
+                                    .w_fill();
+                                if ui
+                                    .button("Open folder")
+                                    .small()
+                                    .outline()
+                                    .disabled(!exists || busy)
+                                    .clicked()
+                                {
+                                    open_profile = true;
+                                }
+                            });
+                    }
                     ui.field("Cover")
                         .description("Optional image, or a Windows EXE to use its embedded icon.")
                         .children(|ui| {
@@ -258,6 +291,24 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                     }
                 });
             });
+            if !is_new {
+                ui.separator();
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    if ui.button("Open launch log").small().outline().clicked() {
+                        open_log = true;
+                    }
+                    ui.spacer();
+                    if ui
+                        .button("Remove from library")
+                        .small()
+                        .ghost()
+                        .disabled(busy)
+                        .clicked()
+                    {
+                        remove = true;
+                    }
+                });
+            }
             let can_save = !form.title.trim().is_empty() && !form.entry.trim().is_empty();
             ui.row().w_fill().justify_end().gap(8).children(|ui| {
                 if ui.button("Cancel").outline().disabled(busy).clicked() {
@@ -276,6 +327,26 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
 
     form.wine_prefix =
         (form.runner == RunnerKind::Umu && !selected_prefix.is_empty()).then_some(selected_prefix);
+    if open_profile
+        && let Some(profile) = &form.profile
+        && profile.is_dir()
+        && std::process::Command::new("xdg-open")
+            .arg(profile)
+            .spawn()
+            .is_err()
+    {
+        ui.toast("Could not open the profile folder").danger();
+    }
+    if open_log && let Some(id) = form.id {
+        app.reveal_launch_log(id, ui);
+    }
+    if remove && let Some(id) = form.id {
+        ui.close_dialog("editor");
+        app.editor = None;
+        app.remove_id = Some(id);
+        ui.open_dialog("remove");
+        return;
+    }
     if let Some(pick) = pick {
         app.file_pick = Some(pick);
         ui.show_file_dialog("pick", dialog_for(pick));

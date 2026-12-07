@@ -164,7 +164,7 @@ Older per-game `profiles/<id>/wine` directories are not migrated or deleted.
   `GAMEMANAGER_LOG` overrides the level, `GAMEMANAGER_LOG_STDERR=1` mirrors it.
 
 `Preferences` includes runner-output logging, default library sort and card
-size, scan defaults, log level, and the app-drawn title bar choice. Older files
+width, scan defaults, log level, and the app-drawn title bar choice. Older files
 deserialize with defaults for missing fields; removed theme/style/view keys from
 the previous UI toolkit are ignored rather than rejecting the document.
 
@@ -237,7 +237,7 @@ system appearance. Spacing and component structure follow
 - one 40px top bar that doubles as the title bar, a 40px search/tab row, and a
   26px status bar;
 - library page with Refresh, Add game, Scan, search, sort, a virtualized
-  Playnite-inspired portrait card grid with adjustable card size, hover
+  Playnite-inspired portrait card grid with a card-width slider, hover
   actions, and a status bar;
 - launch results distinguish a running process, a wrapper handoff, an early
   exit, and an unconfirmed start; a failure card offers the recorded log and
@@ -251,9 +251,10 @@ system appearance. Spacing and component structure follow
   paths/log actions, and general preferences. Each page has the same header,
   section labels, and grouped-card rows;
 - library cards show 3:4 covers decoded and cropped on a worker thread; the card
-  grid is virtualized by rows. Hovering a card reveals Play or Set up, Edit,
-  Remove, and Log; double-click launches. Setup needed and the runner are marked
-  on the cover.
+  grid is virtualized by rows. Hovering a card reveals Play or Set up and Edit;
+  double-click launches. Setup needed and the runner are marked on the cover.
+  Remove and the launch log live in the game's Edit dialog, which also opens its
+  profile folder.
 - the application-drawn title bar has drag, minimize, maximize/restore, and
   close controls; system decorations remain available as a preference.
   CPUI's default themes are used and there is no project-owned widget crate.

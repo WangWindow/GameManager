@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
 use gamemanager_api::{
-    CardSize, Context, Event, GameDraft, LaunchOutcome, LaunchReport, Level, LibrarySort, Message,
+    Context, Event, GameDraft, LaunchOutcome, LaunchReport, Level, LibrarySort, Message,
     OperationProgress, RunnerKind, ScanOptions, ScanRequest, ScanSelection,
 };
 use gamemanager_config::Preferences;
@@ -137,7 +137,7 @@ fn preferences_and_errors_round_trip() {
     let preferences = Preferences {
         record_logs: false,
         sort: LibrarySort::Runner,
-        card_size: CardSize::Large,
+        card_width: 300,
         log_level: Level::Debug,
         custom_title_bar: true,
         scan: ScanOptions {

@@ -45,8 +45,8 @@ profile in place. **Manage > Profiles** can permanently delete unlinked
 profiles after confirmation. Profile isolation is not a security sandbox.
 
 Application logs are in `logs/gamemanager.log`. A game's separate log is at
-`profiles/<id>/launch.log`; the card's **Log** button and the launch failure
-card open it.
+`profiles/<id>/launch.log`; **Edit game > Open launch log** and the launch
+failure card open it.
 
 Upgrading from 0.10.x? Reimport your games with **Add** or **Scan**. Old data is
 not migrated or deleted. Keep it until you have transferred and verified your saves.
