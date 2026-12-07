@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "gamemanager"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "clap",
  "gamemanager-api",
@@ -1111,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "gamemanager-api"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "gamemanager-config",
  "gamemanager-core",
@@ -1119,7 +1119,7 @@ dependencies = [
 
 [[package]]
 name = "gamemanager-app"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "gamemanager-api",
  "gamemanager-config",
@@ -1139,7 +1139,7 @@ dependencies = [
 
 [[package]]
 name = "gamemanager-config"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "gamemanager-core",
  "gamemanager-log",
@@ -1151,7 +1151,7 @@ dependencies = [
 
 [[package]]
 name = "gamemanager-core"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "gamemanager-log"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "serde",
  "tempfile",
@@ -1169,7 +1169,7 @@ dependencies = [
 
 [[package]]
 name = "gamemanager-plugin"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "gamemanager-config",
  "gamemanager-core",
@@ -1185,7 +1185,7 @@ dependencies = [
 
 [[package]]
 name = "gamemanager-plugin-nwjs"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "flate2",
  "gamemanager-config",
@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "gamemanager-plugin-python"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "flate2",
  "gamemanager-config",
@@ -1209,7 +1209,7 @@ dependencies = [
 
 [[package]]
 name = "gamemanager-plugin-umu"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "gamemanager-config",
  "gamemanager-core",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "gamemanager-plugin-utils"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "gamemanager-core",
  "tar",
@@ -1232,14 +1232,14 @@ dependencies = [
 
 [[package]]
 name = "gamemanager-sandbox"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "gamemanager-ui"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "cpui",
  "gamemanager-api",
