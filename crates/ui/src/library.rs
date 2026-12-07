@@ -1,16 +1,47 @@
 //! Library cards, search results, and the add tile.
 
-use cpui::{Bitmap, IconName, Ui};
+use cpui::{Align, Bitmap, Color, IconName, Style, Ui};
 
 use gamemanager_api::{GameSummary, LibrarySort};
 
 use crate::app::GameManager;
-use crate::design::{CONTROL_GAP, PAGE_PADDING, SECTION_GAP};
+use crate::design::{CONTROL_GAP, PAGE_PADDING, ROW_GAP, SECTION_GAP};
 
-const CARD_WIDTH: f32 = 240.0;
-const CARD_HEIGHT: f32 = 248.0;
-const COVER_HEIGHT: f32 = 136.0;
 const GAP: f32 = SECTION_GAP;
+const CARD_PADDING: f32 = 12.0;
+
+#[derive(Clone, Copy)]
+struct CardMetrics {
+    width: f32,
+    height: f32,
+    cover_width: f32,
+    cover_height: f32,
+}
+
+#[derive(Clone, Copy)]
+struct CardView {
+    theme: cpui::Theme,
+    metrics: CardMetrics,
+    hovered: bool,
+    busy: bool,
+}
+
+fn card_metrics(card_width: u16) -> CardMetrics {
+    // Portrait covers, like Playnite's grid. The decoded cover is 3:4.
+    let width = f32::from(card_width.clamp(
+        gamemanager_api::MIN_CARD_WIDTH,
+        gamemanager_api::MAX_CARD_WIDTH,
+    ));
+    let cover_width = width - 2.0 * CARD_PADDING;
+    let cover_height = (cover_width * 4.0 / 3.0).round();
+    let title_and_padding = 2.0 * CARD_PADDING + 20.0 + 8.0;
+    CardMetrics {
+        width,
+        height: cover_height + title_and_padding,
+        cover_width,
+        cover_height,
+    }
+}
 
 /// Shows the library as a responsive card grid with a final add tile.
 pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
@@ -25,14 +56,20 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
         return;
     };
     let indices = visible_indices(snapshot, &app.search, app.sort);
+    let mut card_width = app.card_width.clamp(
+        gamemanager_api::MIN_CARD_WIDTH,
+        gamemanager_api::MAX_CARD_WIDTH,
+    );
+    let metrics = card_metrics(card_width);
     let covers = &app.covers;
+    let hovered_game = app.hovered_game;
+    let mut next_hovered = None;
     let mut add = false;
     let mut retry = false;
     let mut play = None;
     let mut edit = None;
-    let mut remove = None;
-    let mut log = None;
     let mut setup = false;
+    let mut card_width_changed = false;
 
     ui.column()
         .w_fill()
@@ -60,12 +97,12 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                     });
             } else {
                 let width = ui.window_size().0;
-                let columns = ((width - 2.0 * PAGE_PADDING + GAP) / (CARD_WIDTH + GAP))
+                let columns = ((width - 2.0 * PAGE_PADDING + GAP) / (metrics.width + GAP))
                     .floor()
                     .clamp(1.0, 6.0) as usize;
                 let rows = (indices.len() + 1).div_ceil(columns);
                 ui.list(rows)
-                    .row_height(CARD_HEIGHT)
+                    .row_height(metrics.height)
                     .fill()
                     .show(|ui, row| {
                         ui.row().w_fill().gap(GAP).items_start().children(|ui| {
@@ -74,11 +111,15 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 if let Some(&game_index) = indices.get(index) {
                                     let game = &snapshot.games[game_index];
                                     ui.key(game.id, |ui| {
-                                        card(
+                                        let hovered = card(
                                             ui,
                                             game,
-                                            theme,
-                                            busy,
+                                            CardView {
+                                                theme,
+                                                metrics,
+                                                hovered: hovered_game == Some(game.id),
+                                                busy,
+                                            },
                                             covers
                                                 .get(&game.id)
                                                 .filter(|(path, _)| {
@@ -89,14 +130,15 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                                             |action| match action {
                                                 Action::Play => play = Some(game.id),
                                                 Action::Edit => edit = Some(game.id),
-                                                Action::Remove => remove = Some(game.id),
-                                                Action::Log => log = Some(game.id),
                                                 Action::Setup => setup = true,
                                             },
                                         );
+                                        if hovered {
+                                            next_hovered = Some(game.id);
+                                        }
                                     });
                                 } else if index == indices.len() {
-                                    ui.card().w(CARD_WIDTH).h(CARD_HEIGHT).children(|ui| {
+                                    ui.card().w(metrics.width).h(metrics.height).children(|ui| {
                                         ui.column()
                                             .w_fill()
                                             .h_fill()
@@ -117,21 +159,31 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                             }
                         });
                     });
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(ROW_GAP)
+                    .children(|ui| {
+                        ui.text("Card size").text_sm().muted();
+                        if crate::design::card_size_slider(ui, &mut card_width, busy) {
+                            card_width_changed = true;
+                        }
+                        ui.text(format!("{card_width} px")).text_sm().muted();
+                    });
             }
         });
+
+    app.hovered_game = next_hovered;
+    app.card_width = card_width;
+    if card_width_changed {
+        app.save_preferences();
+    }
 
     if let Some(id) = play {
         app.start_launch(id);
     }
     if let Some(id) = edit {
         app.open_editor(ui, Some(id));
-    }
-    if let Some(id) = remove {
-        app.remove_id = Some(id);
-        ui.open_dialog("remove");
-    }
-    if let Some(id) = log {
-        app.reveal_launch_log(id, ui);
     }
     if setup {
         app.view = crate::app::View::Manage;
@@ -148,105 +200,139 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
 enum Action {
     Play,
     Edit,
-    Remove,
-    Log,
     Setup,
 }
 
 fn card(
     ui: &mut Ui<'_>,
     game: &GameSummary,
-    theme: cpui::Theme,
-    busy: bool,
+    view: CardView,
     cover: Option<&Bitmap>,
     mut on: impl FnMut(Action),
-) {
-    ui.card().w(CARD_WIDTH).h(CARD_HEIGHT).children(|ui| {
-        ui.column().w_fill().h_fill().children(|ui| {
+) -> bool {
+    let CardView {
+        theme,
+        metrics,
+        hovered,
+        busy,
+    } = view;
+    let card = ui
+        .container(
+            Style::column()
+                .w(metrics.width)
+                .h(metrics.height)
+                .p(CARD_PADDING)
+                .gap(8)
+                .bg(theme.surface)
+                .border(1, theme.border)
+                .rounded(theme.radius_lg)
+                .shadow(12, 2, theme.shadow),
+        )
+        .hover(|style| style.border(1, theme.border_strong));
+    let ((), response) = card.children_with_response(|ui| {
+        ui.stack().w_fill().h(metrics.cover_height).children(|ui| {
+            if let Some(bitmap) = cover {
+                ui.image(bitmap)
+                    .size(metrics.cover_width, metrics.cover_height);
+            } else {
+                ui.container(
+                    Style::default()
+                        .w_fill()
+                        .h_fill()
+                        .bg(theme.muted)
+                        .rounded(theme.radius)
+                        .justify_center()
+                        .items_center(),
+                )
+                .children(|ui| {
+                    ui.text(initials(&game.title)).text_size(36.0).muted();
+                });
+            }
             ui.row()
                 .w_fill()
-                .h(COVER_HEIGHT)
-                .bg(theme.muted)
-                .rounded_md()
-                .justify_center()
-                .items_center()
+                .justify_end()
+                .items_start()
                 .children(|ui| {
-                    if let Some(bitmap) = cover {
-                        ui.image(bitmap).size(CARD_WIDTH, COVER_HEIGHT);
-                    } else {
-                        ui.text(initials(&game.title)).text_size(32.0).muted();
-                    }
+                    ui.badge(game.runner.label());
                 });
-            ui.row().w_fill().items_center().gap(6).children(|ui| {
-                ui.text(&game.title).font_semibold().truncate().w_fill();
-                ui.badge(game.runner.label());
-            });
             if game.needs_setup {
-                ui.badge("Setup needed").warning().icon(IconName::Warning);
-            }
-            ui.spacer();
-            ui.row().w_fill().gap(CONTROL_GAP).children(|ui| {
-                if game.needs_setup {
-                    if ui
-                        .button("Set up")
-                        .small()
-                        .icon(IconName::Gear)
-                        .primary()
-                        .w_fill()
-                        .disabled(busy)
-                        .clicked()
-                    {
-                        on(Action::Setup);
-                    }
-                } else if ui
-                    .button("Play")
-                    .small()
-                    .icon(IconName::Play)
-                    .primary()
+                ui.row()
                     .w_fill()
-                    .disabled(busy)
-                    .clicked()
-                {
-                    on(Action::Play);
-                }
-                if ui
-                    .button("Edit")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Edit)
-                    .icon_only()
-                    .tooltip("Edit game")
-                    .disabled(busy)
-                    .clicked()
-                {
-                    on(Action::Edit);
-                }
-                if ui
-                    .button("Log")
-                    .small()
-                    .ghost()
-                    .icon(IconName::FileText)
-                    .icon_only()
-                    .tooltip("Open launch log")
-                    .clicked()
-                {
-                    on(Action::Log);
-                }
-                if ui
-                    .button("Remove")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Trash)
-                    .icon_only()
-                    .tooltip("Remove from library")
-                    .disabled(busy)
-                    .clicked()
-                {
-                    on(Action::Remove);
-                }
-            });
+                    .h_fill()
+                    .justify_start()
+                    .items_end()
+                    .children(|ui| {
+                        ui.badge("Setup needed").warning().icon(IconName::Warning);
+                    });
+            }
+            if hovered {
+                ui.container(
+                    Style::default()
+                        .w_fill()
+                        .h_fill()
+                        .bg(Color::hex(0x000000).alpha(0.58))
+                        .rounded(theme.radius)
+                        .justify_center()
+                        .items_center(),
+                )
+                .children(|ui| {
+                    ui.row().gap(CONTROL_GAP).children(|ui| {
+                        if game.needs_setup {
+                            if ui
+                                .button("Set up")
+                                .small()
+                                .icon(IconName::Gear)
+                                .primary()
+                                .icon_only()
+                                .tooltip("Set up")
+                                .disabled(busy)
+                                .clicked()
+                            {
+                                on(Action::Setup);
+                            }
+                        } else if ui
+                            .button("Play")
+                            .small()
+                            .icon(IconName::Play)
+                            .primary()
+                            .icon_only()
+                            .tooltip("Play")
+                            .disabled(busy)
+                            .clicked()
+                        {
+                            on(Action::Play);
+                        }
+                        if ui
+                            .button("Edit")
+                            .small()
+                            .outline()
+                            .icon(IconName::Edit)
+                            .icon_only()
+                            .tooltip("Edit game")
+                            .disabled(busy)
+                            .clicked()
+                        {
+                            on(Action::Edit);
+                        }
+                    });
+                });
+            }
         });
+        ui.text(&game.title)
+            .font_semibold()
+            .truncate()
+            .w_fill()
+            .text_align(Align::Center);
     });
+
+    if response.double_clicked() {
+        if game.needs_setup {
+            on(Action::Setup);
+        } else {
+            on(Action::Play);
+        }
+    }
+    response.hovered()
 }
 
 fn visible_indices(
@@ -303,6 +389,7 @@ mod tests {
             arguments: Vec::new(),
             cover: None,
             cover_image: None,
+            profile_id: format!("00000000-0000-4000-8000-{id:012}"),
             profile: format!("/data/profiles/{id}").into(),
             needs_setup: false,
             wine_prefix: None,

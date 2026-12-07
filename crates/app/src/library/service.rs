@@ -9,6 +9,7 @@ use gamemanager_api::ProfileSummary;
 use gamemanager_config::{Paths, Preferences};
 
 use gamemanager_core::{Game, NewGame, invalid};
+use uuid::Uuid;
 
 use super::{profile_use::ProfileUse, store};
 
@@ -31,9 +32,9 @@ impl Library {
         self.paths.root()
     }
 
-    /// Writable data for a stable game ID; title and runner changes keep it.
-    pub fn profile(&self, id: u64) -> PathBuf {
-        self.paths.profile(id)
+    /// Writable data for a stable profile UUID; title and runner changes keep it.
+    pub fn profile(&self, profile_id: &str) -> PathBuf {
+        self.paths.profile(profile_id)
     }
 
     /// Reads metadata without creating directories or validating attached drives.
@@ -64,8 +65,8 @@ impl Library {
         Ok((game, snapshot.preferences))
     }
 
-    pub(crate) fn check_profile_for_launch(&self, id: u64) -> io::Result<()> {
-        for directory in [self.paths.profiles(), self.profile(id)] {
+    pub(crate) fn check_profile_for_launch(&self, game: &Game) -> io::Result<()> {
+        for directory in [self.paths.profiles(), self.profile(&game.profile_id)] {
             match fs::symlink_metadata(directory) {
                 Ok(metadata) if metadata.is_dir() => {}
                 Ok(_) => return Err(invalid("the profile path must be a real directory")),
@@ -113,19 +114,28 @@ impl Library {
                 if !known.insert(entry.target.path().to_path_buf()) {
                     continue;
                 }
-                let id = loop {
-                    let id = snapshot.next_id;
-                    snapshot.next_id = id
-                        .checked_add(1)
-                        .ok_or_else(|| invalid("game IDs exhausted"))?;
-                    match fs::symlink_metadata(self.profile(id)) {
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => break id,
-                        Err(error) => return Err(error),
-                        Ok(_) => continue,
+                let id = snapshot.next_id;
+                snapshot.next_id = id
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("game IDs exhausted"))?;
+                let profile_id = loop {
+                    let profile_id = new_profile_id();
+                    let used = snapshot
+                        .games
+                        .iter()
+                        .any(|game| game.profile_id == profile_id);
+                    let directory = self.profile(&profile_id);
+                    let free = matches!(
+                        fs::symlink_metadata(&directory),
+                        Err(error) if error.kind() == io::ErrorKind::NotFound
+                    );
+                    if !used && free {
+                        break profile_id;
                     }
                 };
                 let game = Game {
                     id,
+                    profile_id,
                     title: entry.title,
                     root: entry.root.expect("prepared imports have a canonical root"),
                     target: entry.target,
@@ -187,7 +197,7 @@ impl Library {
         let root_safe = self.profile_root_is_plain()?;
         let mut profiles = BTreeMap::new();
         for game in games {
-            let directory = self.paths.profile(game.id);
+            let directory = self.paths.profile(&game.profile_id);
             let exists = root_safe && is_plain_directory(&directory);
             let bytes = if exists {
                 directory_size(&directory)
@@ -195,9 +205,10 @@ impl Library {
                 None
             };
             profiles.insert(
-                game.id,
+                game.profile_id.clone(),
                 ProfileSummary {
-                    id: game.id,
+                    profile_id: game.profile_id.clone(),
+                    game_id: Some(game.id),
                     directory,
                     game_title: Some(game.title.clone()),
                     bytes,
@@ -210,13 +221,10 @@ impl Library {
         }
         for entry in fs::read_dir(self.paths.profiles())? {
             let entry = entry?;
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            let Some(profile_id) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            let Ok(id) = name.parse::<u64>() else {
-                continue;
-            };
-            if id == 0 || id.to_string() != name || profiles.contains_key(&id) {
+            if Uuid::parse_str(&profile_id).is_err() || profiles.contains_key(&profile_id) {
                 continue;
             }
             let file_type = entry.file_type()?;
@@ -226,9 +234,10 @@ impl Library {
             let directory = entry.path();
             let bytes = directory_size(&directory);
             profiles.insert(
-                id,
+                profile_id.clone(),
                 ProfileSummary {
-                    id,
+                    profile_id,
+                    game_id: None,
                     directory,
                     game_title: None,
                     bytes,
@@ -236,7 +245,14 @@ impl Library {
                 },
             );
         }
-        Ok(profiles.into_values().collect())
+        let mut profiles: Vec<_> = profiles.into_values().collect();
+        profiles.sort_by(|left, right| {
+            left.game_id
+                .unwrap_or(u64::MAX)
+                .cmp(&right.game_id.unwrap_or(u64::MAX))
+                .then_with(|| left.profile_id.cmp(&right.profile_id))
+        });
+        Ok(profiles)
     }
 
     fn profile_root_is_plain(&self) -> io::Result<bool> {
@@ -257,13 +273,17 @@ impl Library {
     /// Returns an error for an active or unsafe profile, a symlinked or
     /// non-directory profiles root, or a filesystem failure. The library snapshot
     /// itself is not modified.
-    pub fn remove_orphan_profile(&self, id: u64) -> io::Result<()> {
-        if id == 0 {
-            return Err(not_found(id));
+    pub fn remove_orphan_profile(&self, profile_id: &str) -> io::Result<()> {
+        if !is_profile_component(profile_id) {
+            return Err(invalid("invalid profile identifier"));
         }
         let profile_use = ProfileUse::lock(self.root())?;
         store::mutate(&self.paths, |snapshot| {
-            if snapshot.games.iter().any(|game| game.id == id) {
+            if snapshot
+                .games
+                .iter()
+                .any(|game| game.profile_id == profile_id)
+            {
                 return Err(invalid("profile belongs to a current game"));
             }
             let root = self.paths.profiles();
@@ -279,7 +299,7 @@ impl Library {
                 }
                 Err(error) => return Err(error),
             }
-            let path = self.paths.profile(id);
+            let path = self.paths.profile(profile_id);
             match fs::symlink_metadata(&path) {
                 Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
                     profile_use.check_deletion(&path)?;
@@ -338,6 +358,20 @@ impl Library {
             Ok(((), true))
         })
     }
+}
+
+/// Generates a new profile directory name.
+fn new_profile_id() -> String {
+    Uuid::new_v4().hyphenated().to_string()
+}
+
+/// Accepts a single safe path component for a profile directory.
+pub(crate) fn is_profile_component(profile_id: &str) -> bool {
+    Uuid::parse_str(profile_id).is_ok()
+        && profile_id != "."
+        && profile_id != ".."
+        && !profile_id.contains('/')
+        && !profile_id.contains('\0')
 }
 
 fn is_plain_directory(path: &Path) -> bool {

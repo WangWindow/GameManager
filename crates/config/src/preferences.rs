@@ -15,6 +15,13 @@ pub enum LibrarySort {
     Runner,
 }
 
+/// Default logical width of a library card.
+pub const DEFAULT_CARD_WIDTH: u16 = 192;
+/// Narrowest library card.
+pub const MIN_CARD_WIDTH: u16 = 128;
+/// Widest library card.
+pub const MAX_CARD_WIDTH: u16 = 256;
+
 /// Durable application settings, including defaults for new scans.
 ///
 /// Older preference files from the previous UI toolkit still contain `theme`,
@@ -29,6 +36,8 @@ pub struct Preferences {
     pub scan: ScanOptions,
     /// Library ordering. Filtering is session-local.
     pub sort: LibrarySort,
+    /// Logical width of an artwork card in the library grid.
+    pub card_width: u16,
     /// Diagnostic log verbosity.
     pub log_level: Level,
     /// Draw the window title bar and controls in the application.
@@ -41,6 +50,7 @@ impl Default for Preferences {
             record_logs: true,
             scan: ScanOptions::default(),
             sort: LibrarySort::Title,
+            card_width: DEFAULT_CARD_WIDTH,
             log_level: Level::Info,
             custom_title_bar: true,
         }
@@ -59,6 +69,7 @@ mod tests {
         assert_eq!(preferences.scan.depth, 4);
         assert!(!preferences.scan.exclude.is_empty());
         assert_eq!(preferences.log_level, Level::Info);
+        assert_eq!(preferences.card_width, DEFAULT_CARD_WIDTH);
         assert!(preferences.custom_title_bar);
     }
 
@@ -67,6 +78,7 @@ mod tests {
         let preferences: Preferences = toml::from_str("record_logs = false\n").unwrap();
         assert_eq!(preferences.scan.depth, 4);
         assert_eq!(preferences.log_level, Level::Info);
+        assert_eq!(preferences.card_width, DEFAULT_CARD_WIDTH);
         assert!(preferences.custom_title_bar);
     }
 
@@ -94,6 +106,7 @@ mod serialization_tests {
                 preferred: gamemanager_core::RunnerKind::Nwjs,
             },
             sort: LibrarySort::Added,
+            card_width: MAX_CARD_WIDTH,
             log_level: Level::Trace,
             custom_title_bar: false,
         };

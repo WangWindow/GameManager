@@ -8,8 +8,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use cpui::{App, AppControl, Bitmap, IconName, Tone, Ui, Waker};
 
 use gamemanager_api::{
-    ApiError, Context, Event, LaunchExit, LibrarySort, Message, OperationProgress, ProfileSummary,
-    RunnerKind, Snapshot,
+    ApiError, Context, DEFAULT_CARD_WIDTH, Event, LaunchExit, LibrarySort, Message,
+    OperationProgress, ProfileSummary, RunnerKind, Snapshot,
 };
 
 use crate::chrome;
@@ -51,6 +51,15 @@ pub(crate) enum ManageTab {
     Settings,
 }
 
+/// Actions detected while drawing the top bars.
+#[derive(Default)]
+struct HeaderActions {
+    add: bool,
+    scan: bool,
+    refresh: bool,
+    preferences_changed: bool,
+}
+
 pub(crate) const MANAGE_TABS: [(ManageTab, &str); 5] = [
     (ManageTab::Components, "Components"),
     (ManageTab::Python, "Python"),
@@ -70,7 +79,8 @@ pub(crate) struct GameManager {
     pub(crate) manage: ManageTab,
     pub(crate) search: String,
     pub(crate) sort: LibrarySort,
-    pub(crate) sort_loaded: bool,
+    pub(crate) card_width: u16,
+    pub(crate) preferences_loaded: bool,
     pub(crate) busy: Option<String>,
     pub(crate) progress: Option<OperationProgress>,
     pub(crate) status: String,
@@ -87,10 +97,12 @@ pub(crate) struct GameManager {
     pub(crate) covers: HashMap<u64, (PathBuf, Bitmap)>,
     pub(crate) cover_pending: HashMap<u64, PathBuf>,
     pub(crate) cover_active: usize,
+    /// Card under the pointer last frame, for the hover actions overlay.
+    pub(crate) hovered_game: Option<u64>,
     pub(crate) profiles: Option<Vec<ProfileSummary>>,
     pub(crate) profiles_loading: bool,
     pub(crate) profiles_error: Option<String>,
-    pub(crate) remove_profile_id: Option<u64>,
+    pub(crate) remove_profile_id: Option<String>,
     pub(crate) remove_wine_prefix: Option<String>,
     pub(crate) remove_component: Option<gamemanager_api::Component>,
     pub(crate) wine_tool_prefix: Option<Option<String>>,
@@ -116,7 +128,8 @@ impl GameManager {
             manage: ManageTab::Components,
             search: String::new(),
             sort: LibrarySort::Title,
-            sort_loaded: false,
+            card_width: DEFAULT_CARD_WIDTH,
+            preferences_loaded: false,
             busy: None,
             progress: None,
             status: String::new(),
@@ -132,6 +145,7 @@ impl GameManager {
             covers: HashMap::new(),
             cover_pending: HashMap::new(),
             cover_active: 0,
+            hovered_game: None,
             profiles: None,
             profiles_loading: false,
             profiles_error: None,
@@ -158,7 +172,8 @@ impl GameManager {
         app.custom_title_bar = custom_title_bar;
         if let Some(snapshot) = snapshot {
             app.sort = snapshot.preferences.sort;
-            app.sort_loaded = true;
+            app.card_width = snapshot.preferences.card_width;
+            app.preferences_loaded = true;
             app.snapshot = Some(snapshot);
         }
         app
@@ -178,9 +193,10 @@ impl GameManager {
                 self.progress = None;
                 match result {
                     Ok(snapshot) => {
-                        if !self.sort_loaded {
+                        if !self.preferences_loaded {
                             self.sort = snapshot.preferences.sort;
-                            self.sort_loaded = true;
+                            self.card_width = snapshot.preferences.card_width;
+                            self.preferences_loaded = true;
                         }
                         let ids: std::collections::HashSet<u64> =
                             snapshot.games.iter().map(|game| game.id).collect();
@@ -310,8 +326,8 @@ impl GameManager {
                 self.profiles_error = None;
                 self.status = "Profiles loaded".into();
             }
-            (MessageJob::Profiles, Ok(Event::OrphanProfileRemoved { id })) => {
-                self.status = format!("Deleted profile {id}");
+            (MessageJob::Profiles, Ok(Event::OrphanProfileRemoved { profile_id })) => {
+                self.status = format!("Deleted profile {profile_id}");
                 self.profiles = None;
                 self.profiles_loading = true;
                 self.dispatch_message(
@@ -411,6 +427,27 @@ impl GameManager {
         self.progress = None;
         self.error = None;
         jobs::load_snapshot(self.context.clone(), self.tx.clone(), waker);
+    }
+
+    /// Persists the library presentation preferences.
+    pub(crate) fn save_preferences(&mut self) {
+        if self.busy.is_some() {
+            return;
+        }
+        let Some(mut preferences) = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.preferences.clone())
+        else {
+            return;
+        };
+        preferences.sort = self.sort;
+        preferences.card_width = self.card_width;
+        self.dispatch_message(
+            Message::SavePreferences(preferences),
+            MessageJob::Preferences,
+            "Saving preferences…",
+        );
     }
 
     pub(crate) fn dispatch_message(
@@ -579,15 +616,12 @@ impl GameManager {
         }
     }
 
-    fn header(&mut self, ui: &mut Ui<'_>) -> (bool, bool, bool, bool) {
+    fn header(&mut self, ui: &mut Ui<'_>) -> HeaderActions {
         let busy = self.busy.is_some();
         let library = self.view == View::Library;
         let custom_title_bar = self.custom_title_bar;
         let theme = ui.theme();
-        let mut add = false;
-        let mut scan = false;
-        let mut refresh = false;
-        let mut sort_changed = false;
+        let mut actions = HeaderActions::default();
         ui.row()
             .w_fill()
             .h(TOP_BAR_HEIGHT)
@@ -615,7 +649,7 @@ impl GameManager {
                         .disabled(busy)
                         .clicked()
                     {
-                        add = true;
+                        actions.add = true;
                     }
                     if ui
                         .button("Scan")
@@ -625,7 +659,7 @@ impl GameManager {
                         .disabled(busy)
                         .clicked()
                     {
-                        scan = true;
+                        actions.scan = true;
                     }
                 }
                 if ui
@@ -638,7 +672,7 @@ impl GameManager {
                     .disabled(busy)
                     .clicked()
                 {
-                    refresh = true;
+                    actions.refresh = true;
                 }
                 if custom_title_bar {
                     ui.container(cpui::Style::default().w(1).h(20).bg(theme.border));
@@ -656,7 +690,7 @@ impl GameManager {
                     ui.text_input(&mut self.search)
                         .icon(IconName::Search)
                         .placeholder("Search games")
-                        .w(320);
+                        .w(280);
                     ui.spacer();
                     ui.text("Sort").text_sm().muted();
                     if ui
@@ -665,13 +699,13 @@ impl GameManager {
                         .disabled(busy)
                         .changed()
                     {
-                        sort_changed = true;
+                        actions.preferences_changed = true;
                     }
                 } else {
                     ui.tabs(&mut self.manage, &MANAGE_TABS).line();
                 }
             });
-        (add, scan, refresh, sort_changed)
+        actions
     }
 
     fn status_bar(&mut self, ui: &mut Ui<'_>) {
@@ -708,7 +742,7 @@ impl GameManager {
     }
 
     fn shell(&mut self, ui: &mut Ui<'_>) {
-        let (add, scan, refresh, sort_changed) = self.header(ui);
+        let actions = self.header(ui);
         dialogs::feedback_card(self, ui);
         ui.column()
             .w_fill()
@@ -718,27 +752,16 @@ impl GameManager {
                 View::Manage => settings::manage(self, ui),
             });
         self.status_bar(ui);
-        if add {
+        if actions.add {
             self.open_editor(ui, None);
         }
-        if scan {
+        if actions.scan {
             self.open_scan(ui);
         }
-        if sort_changed
-            && let Some(preferences) = self
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.preferences.clone())
-        {
-            let mut preferences = preferences;
-            preferences.sort = self.sort;
-            self.dispatch_message(
-                Message::SavePreferences(preferences),
-                MessageJob::Preferences,
-                "Saving preferences…",
-            );
+        if actions.preferences_changed {
+            self.save_preferences();
         }
-        if refresh {
+        if actions.refresh {
             self.load_snapshot();
         }
     }
@@ -824,6 +847,7 @@ mod render_tests {
             arguments: Vec::new(),
             cover: None,
             cover_image: None,
+            profile_id: format!("00000000-0000-4000-8000-{id:012}"),
             profile: PathBuf::from(format!("/data/profiles/{id}")),
             needs_setup: false,
             wine_prefix: None,
@@ -893,11 +917,54 @@ mod render_tests {
             1,
             (
                 PathBuf::from("/games/Example/cover.png"),
-                Bitmap::from_rgba(220, 124, vec![0x33; 220 * 124 * 4]).unwrap(),
+                Bitmap::from_rgba(480, 640, vec![0x33; 480 * 640 * 4]).unwrap(),
             ),
         );
         let (target, _) = render(app);
         if let Ok(path) = std::env::var("CPUI_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+
+    struct WithHover(GameManager, u64);
+
+    impl App for WithHover {
+        fn update(&mut self, app: &mut AppControl<'_>) {
+            self.0.update(app);
+        }
+
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.0.hovered_game = Some(self.1);
+            self.0.ui(ui);
+        }
+    }
+
+    #[test]
+    fn library_card_widths_render_offscreen() {
+        for (width, variable) in [
+            (gamemanager_api::MIN_CARD_WIDTH, "CPUI_SMALL_SNAPSHOT"),
+            (gamemanager_api::MAX_CARD_WIDTH, "CPUI_LARGE_SNAPSHOT"),
+        ] {
+            let mut app = GameManager::new(Arc::new(UnusedContext));
+            app.snapshot = Some(snapshot());
+            app.card_width = width;
+            let (target, _) = render(app);
+            if let Ok(path) = std::env::var(variable) {
+                write_ppm(&target, &path);
+            }
+        }
+    }
+
+    #[test]
+    fn library_hover_actions_render_offscreen() {
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(snapshot());
+        let mut app = WithHover(app, 1);
+        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
+        let mut context = cpui::Context::new(cpui::Theme::dark());
+        context.frame(&mut target, &mut app);
+        context.frame(&mut target, &mut app);
+        if let Ok(path) = std::env::var("CPUI_HOVER_SNAPSHOT") {
             write_ppm(&target, &path);
         }
     }
@@ -1000,6 +1067,37 @@ mod page_render_tests {
         }
     }
 
+    struct WithEditor(GameManager);
+
+    impl App for WithEditor {
+        fn update(&mut self, app: &mut AppControl<'_>) {
+            self.0.update(app);
+        }
+
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            ui.open_dialog("editor");
+            self.0.ui(ui);
+        }
+    }
+
+    #[test]
+    fn editor_with_profile_actions_renders_offscreen() {
+        let snapshot = super::render_tests::snapshot();
+        let game = snapshot.games[0].clone();
+        let mut app = GameManager::new(Arc::new(UnusedContext));
+        app.snapshot = Some(snapshot);
+        app.editor = Some(EditorForm::from_game(&game));
+        let mut app = WithEditor(app);
+        let mut target = cpui::Offscreen::new(1180.0, 780.0, 1.0).unwrap();
+        let mut context = cpui::Context::new(cpui::Theme::dark());
+        let output = context.frame(&mut target, &mut app);
+        assert!(output.damaged > 0.0);
+        context.frame(&mut target, &mut app);
+        if let Ok(path) = std::env::var("CPUI_EDITOR_SNAPSHOT") {
+            write_ppm(&target, &path);
+        }
+    }
+
     #[test]
     fn python_page_renders_offscreen() {
         let mut app = GameManager::new(Arc::new(UnusedContext));
@@ -1041,8 +1139,9 @@ mod page_render_tests {
         app.view = View::Manage;
         app.manage = ManageTab::Profiles;
         app.profiles = Some(vec![ProfileSummary {
-            id: 7,
-            directory: PathBuf::from("/data/profiles/7"),
+            profile_id: "00000000-0000-4000-8000-000000000007".into(),
+            game_id: None,
+            directory: PathBuf::from("/data/profiles/00000000-0000-4000-8000-000000000007"),
             game_title: None,
             bytes: Some(4096),
             exists: true,
@@ -1082,10 +1181,12 @@ mod state_tests {
     fn the_initial_snapshot_prefills_sort_and_chrome() {
         let mut snapshot = super::render_tests::snapshot();
         snapshot.preferences.sort = LibrarySort::Runner;
+        let card_width = snapshot.preferences.card_width;
         let app = GameManager::with_initial(Arc::new(UnusedContext), Some(snapshot), true);
         assert!(app.custom_title_bar);
-        assert!(app.sort_loaded);
+        assert!(app.preferences_loaded);
         assert_eq!(app.sort, LibrarySort::Runner);
+        assert_eq!(app.card_width, card_width);
         assert!(app.snapshot.is_some());
     }
 

@@ -1,5 +1,7 @@
 //! Per-launch profile data independent of the library store.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash as _, Hasher as _};
 use std::path::PathBuf;
 
 /// Everything a runner needs to isolate one game profile.
@@ -35,8 +37,19 @@ impl LaunchContext {
     }
 
     /// Dedicated temporary directory; also used by NW.js socket checks.
+    ///
+    /// Profile names are UUIDs, which makes a path below the data root too
+    /// long for Chromium's Unix socket. A short runtime path keeps the socket
+    /// valid while still separating games.
     pub fn temporary(&self) -> PathBuf {
-        self.profile.join("tmp")
+        let mut hash = DefaultHasher::new();
+        self.profile.hash(&mut hash);
+        let short = hash.finish() & 0xffff_ffff_ffff;
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        base.join(format!("gamemanager-{short:012x}"))
     }
 
     /// Shared or per-profile runtime component root.

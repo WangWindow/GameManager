@@ -180,21 +180,27 @@ pub(crate) fn remove_wine_prefix_dialog(app: &mut GameManager, ui: &mut Ui<'_>) 
 }
 
 pub(crate) fn remove_profile_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
-    let Some(id) = app.remove_profile_id else {
+    let Some(profile_id) = app.remove_profile_id.clone() else {
         return;
     };
     if !ui.is_dialog_open("remove-profile") {
         ui.open_dialog("remove-profile");
     }
     let confirmed = ui
-        .alert_dialog("remove-profile", format!("Delete profile {id}?"))
-        .description("This permanently removes the profile folder and every save inside it.")
+        .alert_dialog("remove-profile", "Delete unlinked profile?")
+        .description(format!(
+            "Path: {}. This permanently removes the profile folder and every save inside it.",
+            app.snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.data_root.join("profiles").join(&profile_id))
+                .map_or_else(|| profile_id.clone(), |path| path.display().to_string())
+        ))
         .confirm("Delete profile")
         .danger()
         .confirmed();
     if confirmed {
         if app.dispatch_message(
-            Message::RemoveOrphanProfile { id },
+            Message::RemoveOrphanProfile { profile_id },
             MessageJob::Profiles,
             "Deleting profile…",
         ) {

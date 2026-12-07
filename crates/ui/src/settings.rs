@@ -4,12 +4,12 @@ use std::path::Path;
 
 use cpui::{FileDialog, FileDialogOutcome, IconName, Ui};
 
-use gamemanager_api::{Level, MAX_DEPTH, Message};
+use gamemanager_api::{Level, MAX_CARD_WIDTH, MAX_DEPTH, MIN_CARD_WIDTH, Message};
 
 use crate::app::{GameManager, ManageTab};
 use crate::design::{
-    CONTROL_GAP, PAGE_PADDING, ROW_GAP, ROW_PADDING_Y, SECTION_GAP, page_header, section_label,
-    setting_row,
+    CONTROL_GAP, PAGE_PADDING, ROW_GAP, ROW_PADDING_Y, SECTION_GAP, card_size_slider, page_header,
+    section_label, setting_row,
 };
 use crate::jobs::MessageJob;
 
@@ -464,7 +464,12 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
             return;
         }
         let mut rows = profiles.iter().enumerate().collect::<Vec<_>>();
-        rows.sort_by_key(|(_, profile)| profile.id);
+        rows.sort_by_key(|(_, profile)| {
+            (
+                profile.game_id.unwrap_or(u64::MAX),
+                profile.profile_id.clone(),
+            )
+        });
         ui.card().children(|ui| {
             ui.column().w_fill().children(|ui| {
                 for (index, (_, profile)) in rows.iter().enumerate() {
@@ -474,7 +479,7 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
                     let title = profile
                         .game_title
                         .clone()
-                        .unwrap_or_else(|| format!("Profile {}", profile.id));
+                        .unwrap_or_else(|| "Unlinked profile".into());
                     ui.row()
                         .w_fill()
                         .items_center()
@@ -511,7 +516,7 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
                                     .disabled(busy)
                                     .clicked()
                             {
-                                delete = Some(profile.id);
+                                delete = Some(profile.profile_id.clone());
                             }
                         });
                 }
@@ -644,14 +649,32 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
     let busy = app.busy.is_some();
     let effective_chrome = app.custom_title_bar;
     let mut next = preferences;
+    next.card_width = next.card_width.clamp(MIN_CARD_WIDTH, MAX_CARD_WIDTH);
     let mut changed = false;
 
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
         page_header(
             ui,
             "Settings",
-            "Preferences for launching, scanning, and the application window.",
+            "Preferences for the library, launching, scanning, and the application window.",
         );
+
+        section_label(ui, "Library");
+        ui.card().children(|ui| {
+            setting_row(
+                ui,
+                "Card size",
+                Some("Width of artwork cards; also adjustable below the library grid."),
+                |ui| {
+                    ui.row().items_center().gap(8).children(|ui| {
+                        if card_size_slider(ui, &mut next.card_width, busy) {
+                            changed = true;
+                        }
+                        ui.text(format!("{} px", next.card_width)).text_sm().muted();
+                    });
+                },
+            );
+        });
 
         section_label(ui, "Launch");
         ui.card().children(|ui| {

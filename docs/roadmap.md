@@ -130,7 +130,7 @@ results cannot be imported; only selected entries are imported.
 - Dynamic plugins or a versioned plugin protocol.
 - Taking over Proton, or adding Proton downloads/rollback.
 - Rewriting the CPUI desktop without a new design review.
-- Changing `library.toml`, game ID rules, or the keep-saves-on-remove policy.
+- Changing game ID rules or the keep-saves-on-remove policy without a migration.
 
 ## Decisions
 

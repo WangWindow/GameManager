@@ -14,21 +14,39 @@ const EXE_LIMIT: u64 = 64 * 1024 * 1024;
 const ICON_DATA_LIMIT: u64 = 8 * 1024 * 1024;
 
 pub(super) fn discover(game: &Game, data_root: &Path) -> Option<PathBuf> {
-    game.cover
-        .as_ref()
-        .filter(|path| path.is_file())
-        .cloned()
-        .or_else(|| match &game.target {
-            LaunchTarget::Nwjs {
-                entry: NwjsEntry::Package { root },
-            } => gamemanager_config::package_icon(root),
-            _ => None,
-        })
-        .or_else(|| gamemanager_config::discover_cover(&game.root))
-        .or_else(|| match &game.target {
-            LaunchTarget::Umu { program } => cached_icon(data_root, game.id, program),
-            _ => None,
-        })
+    if let Some(cover) = game.cover.as_deref().filter(|path| path.is_file()) {
+        if gamemanager_config::supported_cover(cover) {
+            return Some(cover.to_path_buf());
+        }
+        // A Windows executable is a valid cover source: use its embedded icon
+        // instead of handing the EXE to the image decoder. If it has no icon,
+        // fall through to the normal discovery order.
+        if is_windows_executable(cover)
+            && let Some(icon) = cached_icon(data_root, game.id, cover)
+        {
+            return Some(icon);
+        }
+    }
+    if let LaunchTarget::Nwjs {
+        entry: NwjsEntry::Package { root },
+    } = &game.target
+        && let Some(icon) = gamemanager_config::package_icon(root)
+    {
+        return Some(icon);
+    }
+    if let Some(cover) = gamemanager_config::discover_cover(&game.root) {
+        return Some(cover);
+    }
+    if let LaunchTarget::Umu { program } = &game.target {
+        return cached_icon(data_root, game.id, program);
+    }
+    None
+}
+
+fn is_windows_executable(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
 }
 
 fn cached_icon(data_root: &Path, game_id: u64, program: &Path) -> Option<PathBuf> {

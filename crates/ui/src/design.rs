@@ -5,7 +5,8 @@
 //! set of gaps. Sizes are logical pixels; text and control heights still come
 //! from CPUI's theme so system text scaling keeps working.
 
-use cpui::Ui;
+use cpui::{Style, Ui};
+use gamemanager_api::{MAX_CARD_WIDTH, MIN_CARD_WIDTH};
 
 /// Horizontal window inset for the top bar, navigation row, page body and
 /// status bar.
@@ -26,6 +27,47 @@ pub(crate) const ROW_GAP: f32 = 8.0;
 pub(crate) const CONTROL_GAP: f32 = 4.0;
 /// Vertical padding inside a row in a grouped card.
 pub(crate) const ROW_PADDING_Y: f32 = 6.0;
+
+/// Draws the library card-size slider without a filled progress track.
+///
+/// The slider snaps to 32-pixel levels; the thumb is drawn separately so the
+/// track stays neutral. Returns whether the user changed the value.
+pub(crate) fn card_size_slider(ui: &mut Ui<'_>, value: &mut u16, disabled: bool) -> bool {
+    const WIDTH: f32 = 180.0;
+    const THUMB: f32 = 16.0;
+    *value = (*value).clamp(MIN_CARD_WIDTH, MAX_CARD_WIDTH);
+    let theme = ui.theme();
+    let mut slider_theme = theme;
+    slider_theme.accent = theme.accent.alpha(0.0);
+    let mut changed = false;
+    ui.stack().w(WIDTH).h(THUMB).items_center().children(|ui| {
+        changed = ui.with_theme(slider_theme, |ui| {
+            ui.slider(value, MIN_CARD_WIDTH..=MAX_CARD_WIDTH)
+                .step(32)
+                .w(WIDTH)
+                .disabled(disabled)
+                .changed()
+        });
+        let fraction =
+            f32::from(*value - MIN_CARD_WIDTH) / f32::from(MAX_CARD_WIDTH - MIN_CARD_WIDTH);
+        let x = fraction * (WIDTH - THUMB);
+        let color = if disabled {
+            theme.border_strong
+        } else {
+            theme.accent
+        };
+        ui.container(
+            Style::default()
+                .w(THUMB)
+                .h(THUMB)
+                .rounded(THUMB / 2.0)
+                .bg(color)
+                .offset(x, 0.0),
+        )
+        .children(|_| {});
+    });
+    changed
+}
 
 /// Draws the standard page title and one-line description.
 pub(crate) fn page_header(ui: &mut Ui<'_>, title: &str, description: &str) {

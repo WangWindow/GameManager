@@ -36,7 +36,15 @@ mod tests {
     fn profile_paths_are_stable_and_wine_is_shared() {
         let context = context(Path::new("/app"), 12, true);
         assert_eq!(context.home(), Path::new("/app/data/profiles/12/home"));
-        assert_eq!(context.temporary(), Path::new("/app/data/profiles/12/tmp"));
+        let temporary = context.temporary();
+        assert!(temporary.starts_with("/tmp") || temporary.starts_with("/run"));
+        assert!(
+            temporary
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("gamemanager-")
+        );
         assert_eq!(context.log(), Path::new("/app/data/profiles/12/launch.log"));
         assert_eq!(context.runtime("umu"), Path::new("/app/data/runtimes/umu"));
         assert_eq!(

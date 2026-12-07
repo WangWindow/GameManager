@@ -22,6 +22,8 @@ pub struct GameSummary {
     pub cover: Option<PathBuf>,
     /// Existing image selected by the cover field or automatic discovery.
     pub cover_image: Option<PathBuf>,
+    /// Stable UUID directory name for the writable profile.
+    pub profile_id: String,
     pub profile: PathBuf,
     pub needs_setup: bool,
     /// Selected Wine prefix, or the default when omitted.
@@ -92,9 +94,11 @@ pub struct Snapshot {
 /// One active or unused profile in the unified profile view.
 #[derive(Clone, Debug)]
 pub struct ProfileSummary {
-    /// Stable game ID, whether or not the game still exists.
-    pub id: u64,
-    /// Expected numeric profile path under the application data root.
+    /// UUID directory name under the application data root.
+    pub profile_id: String,
+    /// Current game ID, or `None` for an unlinked profile.
+    pub game_id: Option<u64>,
+    /// Profile directory under the application data root.
     pub directory: PathBuf,
     /// Active game title, or `None` for an unused profile.
     pub game_title: Option<String>,
