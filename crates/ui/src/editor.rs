@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cpui::{FileDialog, Ui};
+use cpui::{FileDialog, IconName, Ui};
 
 use gamemanager_api::{GameDraft, GameSummary, RunnerKind};
 
@@ -166,7 +166,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                 ui,
                 "GameManager",
                 if is_new { "Add game" } else { "Game settings" },
-                "Fields are validated when you press Save.",
+                "",
             );
             if let Some(missing) = &form.recovery_missing {
                 ui.alert(format!(
@@ -180,7 +180,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                     section_label(ui, "Identity");
                     ui.card().children(|ui| {
                         ui.column().w_fill().children(|ui| {
-                            form_row(ui, "Title", "", |ui| {
+                            form_row(ui, "Title", None, |ui| {
                                 ui.text_input(&mut form.title)
                                     .placeholder("Display name")
                                     .w_fill()
@@ -188,7 +188,11 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                     .disabled(busy);
                             });
                             ui.separator();
-                            form_row(ui, "Entry", "Executable, script, HTML, or a folder.", |ui| {
+                            form_row(
+                                ui,
+                                "Entry",
+                                Some("Executable, script, HTML, or a folder."),
+                                |ui| {
                                 let changed = ui
                                     .text_input(&mut form.entry)
                                     .placeholder("/path/to/game")
@@ -209,7 +213,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             form_row(
                                 ui,
                                 "Working directory",
-                                "Blank uses the entry's folder.",
+                                Some("Blank uses the entry's folder."),
                                 |ui| {
                                     ui.text_input(&mut form.root)
                                         .placeholder("Optional")
@@ -227,7 +231,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             form_row(
                                 ui,
                                 "Cover",
-                                "Optional image, or a Windows EXE to use its embedded icon.",
+                                Some("Optional image, or a Windows EXE to use its icon."),
                                 |ui| {
                                     ui.text_input(&mut form.cover_text)
                                         .placeholder("Optional image or .exe")
@@ -247,7 +251,12 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                     section_label(ui, "Launch");
                     ui.card().children(|ui| {
                         ui.column().w_fill().children(|ui| {
-                            form_row(ui, "Runner", "", |ui| {
+                            form_row(
+                                ui,
+                                "Runner",
+                                (!form.runner_changed && form.id.is_none())
+                                    .then_some("The runner is inferred from the entry."),
+                                |ui| {
                                 if ui
                                     .select(&mut form.runner, &RUNNERS)
                                     .w_fill()
@@ -269,7 +278,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 form_row(
                                     ui,
                                     "Wine prefix",
-                                    "The default prefix is used when no named prefix is chosen.",
+                                    Some("The default prefix is used when none is chosen."),
                                     |ui| {
                                         ui.select(&mut selected_prefix, &prefix_options)
                                             .w_fill()
@@ -282,7 +291,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 form_row(
                                     ui,
                                     "External command",
-                                    "Bare names resolve through PATH.",
+                                    Some("Bare names resolve through PATH."),
                                     |ui| {
                                         ui.text_input(&mut form.command)
                                             .placeholder("/usr/bin/program")
@@ -301,7 +310,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             form_row(
                                 ui,
                                 "Arguments",
-                                "One literal argument per line.",
+                                Some("One literal argument per line."),
                                 |ui| {
                                     ui.text_input(&mut form.arguments)
                                         .placeholder("--fullscreen")
@@ -320,11 +329,11 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             form_row(
                                 ui,
                                 "Profile",
-                                if exists {
+                                Some(if exists {
                                     "Saves and configuration created by the game."
                                 } else {
                                     "Created when the game first starts."
-                                },
+                                }),
                                 |ui| {
                                     ui.text(profile.display())
                                         .mono()
@@ -356,7 +365,15 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 .items_center()
                                 .gap(CONTROL_GAP)
                                 .children(|ui| {
-                                    if ui.button("Open launch log").small().outline().clicked() {
+                                    if ui
+                                        .button("Open launch log")
+                                        .small()
+                                        .ghost()
+                                        .icon(IconName::FileText)
+                                        .icon_only()
+                                        .tooltip("Open launch log")
+                                        .clicked()
+                                    {
                                         open_log = true;
                                     }
                                     ui.spacer();
@@ -364,6 +381,9 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                         .button("Remove from library")
                                         .small()
                                         .ghost()
+                                        .icon(IconName::Trash)
+                                        .icon_only()
+                                        .tooltip("Remove from library")
                                         .disabled(busy)
                                         .clicked()
                                     {
@@ -444,17 +464,22 @@ fn dialog_for(pick: PathPick) -> FileDialog {
 }
 
 /// Draws a settings-style label and control row used by the game editor.
-fn form_row(ui: &mut Ui<'_>, label: &str, description: &str, control: impl FnOnce(&mut Ui<'_>)) {
+fn form_row(
+    ui: &mut Ui<'_>,
+    label: &str,
+    description: Option<&str>,
+    control: impl FnOnce(&mut Ui<'_>),
+) {
     ui.row()
         .w_fill()
-        .items_start()
+        .items_center()
         .gap(12)
         .py(6)
         .children(|ui| {
-            ui.column().w(116).gap(2).children(|ui| {
-                ui.text(label);
-                if !description.is_empty() {
-                    ui.text(description).text_sm().muted();
+            ui.column().w(116).children(|ui| {
+                let label = ui.text(label);
+                if let Some(description) = description {
+                    label.tooltip(description);
                 }
             });
             ui.column().w_fill().gap(6).children(control);

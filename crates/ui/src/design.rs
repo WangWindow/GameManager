@@ -119,7 +119,9 @@ pub(crate) fn breadcrumb(ui: &mut Ui<'_>, parent: &str, current: &str, descripti
                 .text_color(theme.muted_foreground);
             ui.text(current).font_semibold();
         });
-        ui.text(description).text_sm().muted();
+        if !description.is_empty() {
+            ui.text(description).text_sm().muted();
+        }
     });
 }
 
