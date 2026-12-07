@@ -189,7 +189,11 @@ fn storage_failures_are_reported_as_errors() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path().join("data");
     fs::create_dir_all(&data).unwrap();
-    fs::write(data.join(gamemanager_config::LIBRARY_FILE), "broken = [").unwrap();
+    fs::write(
+        data.join(gamemanager_config::LEGACY_LIBRARY_FILE),
+        "broken = [",
+    )
+    .unwrap();
     let service = Service::new(data);
     let game = temp.path().join("Game.sh");
     native(&game);

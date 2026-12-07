@@ -351,12 +351,12 @@ impl Context for Service {
                 logging::info!("removed game id={id}");
                 Ok(Event::GameRemoved { id })
             }
-            Message::RemoveOrphanProfile { id } => self
+            Message::RemoveOrphanProfile { profile_id } => self
                 .library
-                .remove_orphan_profile(id)
+                .remove_orphan_profile(&profile_id)
                 .map(|()| {
-                    logging::info!("removed unlinked profile id={id}");
-                    Event::OrphanProfileRemoved { id }
+                    logging::info!("removed unlinked profile {profile_id}");
+                    Event::OrphanProfileRemoved { profile_id }
                 })
                 .map_err(ApiError::from),
             Message::ListProfiles => self.list_profiles(),
@@ -509,9 +509,10 @@ fn summary(
         runner: game.target.kind(),
         command,
         arguments: game.arguments,
+        profile_id: game.profile_id.clone(),
         cover: game.cover,
         cover_image,
-        profile: library.profile(game.id),
+        profile: library.profile(&game.profile_id),
         needs_setup,
         wine_prefix: game.wine_prefix,
     }

@@ -58,6 +58,16 @@ fn snapshot(service: &Service) -> gamemanager_api::Snapshot {
     *snapshot
 }
 
+fn profile_path(service: &Service, id: u64) -> std::path::PathBuf {
+    snapshot(service)
+        .games
+        .iter()
+        .find(|game| game.id == id)
+        .unwrap()
+        .profile
+        .clone()
+}
+
 #[test]
 fn add_update_remove_cross_the_message_boundary() {
     let temp = tempfile::tempdir().unwrap();
@@ -73,10 +83,8 @@ fn add_update_remove_cross_the_message_boundary() {
     assert_eq!(state.games[0].id, id);
     assert_eq!(state.games[0].runner, RunnerKind::Native);
     assert_eq!(state.games[0].arguments, ["--flag"]);
-    assert_eq!(
-        state.games[0].profile,
-        temp.path().join("data/profiles").join(id.to_string())
-    );
+    assert!(uuid::Uuid::parse_str(&state.games[0].profile_id).is_ok());
+    assert_eq!(state.games[0].profile, profile_path(&service, id));
 
     let mut edit = draft(&path);
     edit.title = "Renamed".into();
@@ -388,9 +396,7 @@ fn launch_starts_a_native_game_inside_its_profile() {
     assert!(log.is_some_and(|path| path.is_file()));
     assert_eq!(
         wait_for_text(&temp.path().join("launched")).trim(),
-        temp.path()
-            .join("data/profiles")
-            .join(id.to_string())
+        profile_path(&service, id)
             .join("home")
             .display()
             .to_string()
@@ -417,7 +423,7 @@ fn moved_entry_reports_the_path_and_can_be_relocated_without_replacing_its_profi
     assert_eq!(error.missing_entry.as_deref(), Some(original.as_path()));
     assert!(error.message.contains(original.to_str().unwrap()));
     let log = error.log.unwrap();
-    let profile = service.root().join("profiles").join(id.to_string());
+    let profile = profile_path(&service, id);
     assert_eq!(log, profile.join("launch.log"));
     let recorded = fs::read_to_string(&log).unwrap();
     assert!(recorded.contains(original.to_str().unwrap()));
@@ -504,14 +510,7 @@ fn umu_launcher_failure_after_handoff_reaches_the_exit_callback() {
     assert_eq!(exit.status, "exit code 9");
     assert!(receive.try_recv().is_err());
 
-    let log = fs::read_to_string(
-        service
-            .root()
-            .join("profiles")
-            .join(id.to_string())
-            .join("launch.log"),
-    )
-    .unwrap();
+    let log = fs::read_to_string(profile_path(&service, id).join("launch.log")).unwrap();
     assert!(log.contains("startup observation complete"), "{log}");
     assert!(log.contains("process exited"), "{log}");
     assert!(!log.contains("exited cleanly"), "{log}");
@@ -615,7 +614,14 @@ fn unused_profiles_are_listed_and_deleted_only_explicitly() {
     let Event::GameSaved { id } = service.dispatch(Message::AddGame(draft(&path))).unwrap() else {
         panic!("save response expected");
     };
-    let profile = service.root().join("profiles").join(id.to_string());
+    let profile_id = snapshot(&service)
+        .games
+        .iter()
+        .find(|game| game.id == id)
+        .unwrap()
+        .profile_id
+        .clone();
+    let profile = service.root().join("profiles").join(&profile_id);
     fs::create_dir_all(profile.join("home")).unwrap();
     fs::write(profile.join("save.txt"), "progress").unwrap();
 
@@ -623,7 +629,8 @@ fn unused_profiles_are_listed_and_deleted_only_explicitly() {
         panic!("profile list response expected");
     };
     assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].id, id);
+    assert_eq!(profiles[0].profile_id, profile_id);
+    assert_eq!(profiles[0].game_id, Some(id));
     assert_eq!(profiles[0].directory, profile);
     assert_eq!(profiles[0].game_title.as_deref(), Some("Test Game"));
     assert_eq!(profiles[0].bytes, Some(8));
@@ -631,7 +638,9 @@ fn unused_profiles_are_listed_and_deleted_only_explicitly() {
 
     assert!(
         service
-            .dispatch(Message::RemoveOrphanProfile { id })
+            .dispatch(Message::RemoveOrphanProfile {
+                profile_id: profile_id.clone()
+            })
             .is_err()
     );
     assert!(profile.join("save.txt").is_file());
@@ -645,14 +654,17 @@ fn unused_profiles_are_listed_and_deleted_only_explicitly() {
         panic!("profile list response expected");
     };
     assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].id, id);
+    assert_eq!(profiles[0].profile_id, profile_id);
+    assert_eq!(profiles[0].game_id, None);
     assert_eq!(profiles[0].directory, profile);
     assert_eq!(profiles[0].game_title, None);
     assert!(profiles[0].exists);
 
     assert!(matches!(
         service
-            .dispatch(Message::RemoveOrphanProfile { id })
+            .dispatch(Message::RemoveOrphanProfile {
+                profile_id: profile_id.clone()
+            })
             .unwrap(),
         Event::OrphanProfileRemoved { .. }
     ));

@@ -40,15 +40,19 @@ For command-line usage without a desktop session, run `gamemanager --help`.
 ## Saves and logs
 
 Data lives in `$XDG_DATA_HOME/io.choco.gamemanager` (default:
-`~/.local/share/io.choco.gamemanager`). Removing a game leaves its files and
-profile in place. **Manage > Profiles** can permanently delete unlinked
-profiles after confirmation. Profile isolation is not a security sandbox.
+`~/.local/share/io.choco.gamemanager`) in a SQLite `library.db`. Profiles use
+UUID directory names. A 0.12 `library.toml` is imported once and kept as
+`library.toml.migrated`. Removing a game leaves its files and profile in place.
+**Manage > Profiles** can permanently delete unlinked profiles after
+confirmation. Profile isolation is not a security sandbox.
 
 Application logs are in `logs/gamemanager.log`. A game's separate log is at
-`profiles/<id>/launch.log`; **Edit game > Open launch log** and the launch
+`profiles/<uuid>/launch.log`; **Edit game > Open launch log** and the launch
 failure card open it.
 
-Upgrading from 0.10.x? Reimport your games with **Add** or **Scan**. Old data is
-not migrated or deleted. Keep it until you have transferred and verified your saves.
+Upgrading from 0.12.0? Close running games, then start GameManager once. It
+imports `library.toml` into `library.db`, renames profile directories to UUIDs,
+and keeps `library.toml.migrated`. Upgrading from 0.10.x or older still requires
+reimporting with **Add** or **Scan**; old data is not migrated or deleted.
 
 [Architecture](docs/architecture.md) · [UI design](docs/ui-design.md) · [MIT License](LICENSE)

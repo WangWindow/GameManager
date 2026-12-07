@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-pub const LIBRARY_FILE: &str = "library.toml";
+pub const DATABASE_FILE: &str = "library.db";
+pub const LEGACY_LIBRARY_FILE: &str = "library.toml";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Paths {
@@ -18,16 +19,20 @@ impl Paths {
         &self.root
     }
 
-    pub fn library(&self) -> PathBuf {
-        self.root.join(LIBRARY_FILE)
+    pub fn database(&self) -> PathBuf {
+        self.root.join(DATABASE_FILE)
+    }
+
+    pub fn legacy_library(&self) -> PathBuf {
+        self.root.join(LEGACY_LIBRARY_FILE)
     }
 
     pub fn profiles(&self) -> PathBuf {
         self.root.join("profiles")
     }
 
-    pub fn profile(&self, id: u64) -> PathBuf {
-        self.profiles().join(id.to_string())
+    pub fn profile(&self, profile_id: &str) -> PathBuf {
+        self.profiles().join(profile_id)
     }
 
     pub fn runtimes(&self) -> PathBuf {
@@ -56,8 +61,12 @@ mod tests {
     fn application_paths_are_rooted_and_component_directories_are_stable() {
         let paths = Paths::new(PathBuf::from("/data"));
         assert_eq!(paths.root(), Path::new("/data"));
-        assert_eq!(paths.library(), Path::new("/data/library.toml"));
-        assert_eq!(paths.profile(7), Path::new("/data/profiles/7"));
+        assert_eq!(paths.database(), Path::new("/data/library.db"));
+        assert_eq!(paths.legacy_library(), Path::new("/data/library.toml"));
+        assert_eq!(
+            paths.profile("00000000-0000-4000-8000-000000000007"),
+            Path::new("/data/profiles/00000000-0000-4000-8000-000000000007")
+        );
         assert_eq!(paths.runtimes(), Path::new("/data/runtimes"));
         assert_eq!(paths.component("nwjs"), Path::new("/data/runtimes/nwjs"));
         assert_eq!(paths.python(), Path::new("/data/runtimes/python"));

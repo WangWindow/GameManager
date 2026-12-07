@@ -69,4 +69,4 @@ Theme and widget-style choices from the previous UI toolkit were removed. The
 remaining preferences are launch logging, log level, scan defaults, library
 sort and card width, and the app-drawn title bar. Existing `library.toml` files
 containing the removed `theme`, `style`, `view`, or `compact_grid` keys still
-load: those keys are ignored.
+load via the one-time database import: those keys are ignored.

@@ -464,7 +464,12 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
             return;
         }
         let mut rows = profiles.iter().enumerate().collect::<Vec<_>>();
-        rows.sort_by_key(|(_, profile)| profile.id);
+        rows.sort_by_key(|(_, profile)| {
+            (
+                profile.game_id.unwrap_or(u64::MAX),
+                profile.profile_id.clone(),
+            )
+        });
         ui.card().children(|ui| {
             ui.column().w_fill().children(|ui| {
                 for (index, (_, profile)) in rows.iter().enumerate() {
@@ -474,7 +479,7 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
                     let title = profile
                         .game_title
                         .clone()
-                        .unwrap_or_else(|| format!("Profile {}", profile.id));
+                        .unwrap_or_else(|| "Unlinked profile".into());
                     ui.row()
                         .w_fill()
                         .items_center()
@@ -511,7 +516,7 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
                                     .disabled(busy)
                                     .clicked()
                             {
-                                delete = Some(profile.id);
+                                delete = Some(profile.profile_id.clone());
                             }
                         });
                 }

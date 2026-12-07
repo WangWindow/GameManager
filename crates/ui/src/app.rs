@@ -102,7 +102,7 @@ pub(crate) struct GameManager {
     pub(crate) profiles: Option<Vec<ProfileSummary>>,
     pub(crate) profiles_loading: bool,
     pub(crate) profiles_error: Option<String>,
-    pub(crate) remove_profile_id: Option<u64>,
+    pub(crate) remove_profile_id: Option<String>,
     pub(crate) remove_wine_prefix: Option<String>,
     pub(crate) remove_component: Option<gamemanager_api::Component>,
     pub(crate) wine_tool_prefix: Option<Option<String>>,
@@ -326,8 +326,8 @@ impl GameManager {
                 self.profiles_error = None;
                 self.status = "Profiles loaded".into();
             }
-            (MessageJob::Profiles, Ok(Event::OrphanProfileRemoved { id })) => {
-                self.status = format!("Deleted profile {id}");
+            (MessageJob::Profiles, Ok(Event::OrphanProfileRemoved { profile_id })) => {
+                self.status = format!("Deleted profile {profile_id}");
                 self.profiles = None;
                 self.profiles_loading = true;
                 self.dispatch_message(
@@ -847,6 +847,7 @@ mod render_tests {
             arguments: Vec::new(),
             cover: None,
             cover_image: None,
+            profile_id: format!("00000000-0000-4000-8000-{id:012}"),
             profile: PathBuf::from(format!("/data/profiles/{id}")),
             needs_setup: false,
             wine_prefix: None,
@@ -1138,8 +1139,9 @@ mod page_render_tests {
         app.view = View::Manage;
         app.manage = ManageTab::Profiles;
         app.profiles = Some(vec![ProfileSummary {
-            id: 7,
-            directory: PathBuf::from("/data/profiles/7"),
+            profile_id: "00000000-0000-4000-8000-000000000007".into(),
+            game_id: None,
+            directory: PathBuf::from("/data/profiles/00000000-0000-4000-8000-000000000007"),
             game_title: None,
             bytes: Some(4096),
             exists: true,

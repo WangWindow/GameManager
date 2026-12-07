@@ -12,8 +12,11 @@ use crate::runner::{LaunchTarget, RunnerKind, invalid};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Game {
-    /// Positive, monotonic identifier used for this game's writable profile.
+    /// Positive, monotonic identifier used by the application API.
     pub id: u64,
+    /// Stable UUID directory name for this game's writable profile.
+    #[serde(default)]
+    pub profile_id: String,
     /// Non-blank display name.
     pub title: String,
     /// Working directory containing the selected input.

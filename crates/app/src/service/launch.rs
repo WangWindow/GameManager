@@ -27,7 +27,7 @@ impl Service {
             .map_err(ApiError::from)?;
         let context = LaunchContext::new(
             self.root().to_path_buf(),
-            self.library.profile(id),
+            self.library.profile(&game.profile_id),
             preferences.record_logs,
         );
         let outcome = self
@@ -53,7 +53,7 @@ impl Service {
         profile_use: ProfileUse,
         on_exit: Option<LaunchExitCallback>,
     ) -> io::Result<plugin::LaunchOutcome> {
-        self.library.check_profile_for_launch(game.id)?;
+        self.library.check_profile_for_launch(game)?;
         let mut context = context.clone();
         if game.target.kind() == RunnerKind::Umu {
             let prefix = plugin::wine_prefix_path(self.root(), game.wine_prefix.as_deref())?;

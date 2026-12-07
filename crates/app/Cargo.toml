@@ -14,8 +14,11 @@ gamemanager-plugin = { workspace = true }
 gamemanager-sandbox = { workspace = true }
 icoextract_rs = { workspace = true }
 regex = { workspace = true }
+rusqlite = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 toml = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]

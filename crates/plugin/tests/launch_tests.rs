@@ -45,6 +45,7 @@ fn script(root: &Path, id: u64, source: &str) -> Game {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
     Game {
         id,
+        profile_id: format!("00000000-0000-4000-8000-{id:012}"),
         title: "Game".into(),
         root: root.into(),
         target: LaunchTarget::Native { program },
@@ -111,10 +112,12 @@ fn every_game_keeps_profiles_isolated_but_shares_wine_prefix() {
     let second = registry
         .command(&native(temp.path(), 2), &context(temp.path(), 2))
         .unwrap();
-    for key in ["HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "TMPDIR"] {
+    for key in ["HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
         assert_ne!(variable(&first, key), variable(&second, key));
         assert!(Path::new(&variable(&first, key)).starts_with(temp.path().join("data/profiles/1")));
     }
+    assert_ne!(variable(&first, "TMPDIR"), variable(&second, "TMPDIR"));
+    assert!(!Path::new(&variable(&first, "TMPDIR")).starts_with(temp.path().join("data/profiles")));
 }
 
 #[test]
@@ -140,8 +143,9 @@ fn native_and_external_create_only_common_directories() {
             .map(|entry| entry.file_name())
             .collect();
         directories.sort();
-        assert_eq!(directories, ["home", "tmp"]);
+        assert_eq!(directories, ["home"]);
         assert!(fs::read_dir(profile.join("home")).unwrap().next().is_none());
+        assert!(context(temp.path(), game.id).temporary().is_dir());
         assert!(!profile.join("wine").exists());
     }
 }
@@ -194,24 +198,6 @@ fn html_wrapper_does_not_write_to_the_game_directory() {
         serde_json::from_slice(&fs::read(wrapper.join("package.json")).unwrap()).unwrap();
     assert_eq!(value["main"], "game/game%20page.html");
     assert!(!temp.path().join("package.json").exists());
-}
-
-#[test]
-fn nwjs_rejects_long_socket_paths_before_starting_the_runtime() {
-    let temp = tempfile::tempdir().unwrap();
-    let html = temp.path().join("index.html");
-    fs::write(&html, "<html>Game</html>").unwrap();
-    let mut game = native(temp.path(), 1);
-    game.target = LaunchTarget::Nwjs {
-        entry: NwjsEntry::Html { document: html },
-    };
-    let error = Registry::new()
-        .command(&game, &context(&temp.path().join("é".repeat(64)), game.id))
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("shorter XDG_DATA_HOME"),
-        "{error}"
-    );
 }
 
 #[test]

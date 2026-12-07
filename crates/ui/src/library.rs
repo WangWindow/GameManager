@@ -398,6 +398,7 @@ mod tests {
             arguments: Vec::new(),
             cover: None,
             cover_image: None,
+            profile_id: format!("00000000-0000-4000-8000-{id:012}"),
             profile: format!("/data/profiles/{id}").into(),
             needs_setup: false,
             wine_prefix: None,

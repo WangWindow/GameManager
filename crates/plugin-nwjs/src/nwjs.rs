@@ -19,7 +19,7 @@ use crate::component;
 pub fn prepare(game: &Game, entry: &NwjsEntry, context: &LaunchContext) -> io::Result<Command> {
     // Chromium appends this singleton socket beneath TMPDIR. Linux sockaddr_un
     // allows 108 bytes including the terminating NUL.
-    let temporary = context.profile.join("tmp");
+    let temporary = context.temporary();
     if temporary.as_os_str().as_bytes().len() + b"/io.nwjs.XXXXXX/SingletonSocket".len() >= 108 {
         return Err(invalid(
             "NW.js temporary path is too long for a Unix socket; use a shorter XDG_DATA_HOME",

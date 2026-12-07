@@ -111,9 +111,9 @@ service detects direct entries and publishes the recognized subset in one
 library transaction. Dropping an ordinary folder does not start a scan.
 
 The API uses owned view models (`Snapshot`, `GameSummary`, `GameDraft`,
-`ProfileSummary`, `ScanCandidate`, `ScanEntry`) so the UI never reads
-`library.toml`, resolves covers, inspects component directories, or decides
-whether a runner is ready.
+`ProfileSummary`, `ScanCandidate`, `ScanEntry`) so the UI never opens the
+database, resolves covers, inspects component directories, or decides whether a
+runner is ready.
 `needs_setup` and `cover_image` are computed by the application service.
 Resolving a cover may populate the rebuildable `cache/exe-icons/` directory
 from a Windows executable. This does not change the library or the game.
@@ -122,7 +122,7 @@ from a Windows executable. This does not change the library or the game.
 
 ```text
 CPUI app ──Context──► Service::dispatch / Service::launch
-                         ├── Library     (locked TOML snapshot)
+                         ├── Library     (SQLite transactions)
                          ├── scan        (read-only traversal + review)
                          ├── Registry    (Runner trait per launch method)
                          ├── Sandbox     (per-game HOME/XDG/TMP)
@@ -131,13 +131,17 @@ CPUI app ──Context──► Service::dispatch / Service::launch
                               └──result──► controller ──► view state
 ```
 
-`library.toml` holds game records and preferences. It is published atomically
-under a lock. Game profiles and shared runtimes are separate trees;
-removing a library record never removes either. Game IDs are monotonic and
-never reused. `ListProfiles` lists associated and unused profiles and measures
-regular-file sizes without following symlinks. Normal library snapshots do
-not walk profile contents. Deletion requires confirmation and rechecks that
-the profile is unlinked under the library lock. Spawn and deletion also share
+`library.db` is SQLite and holds game records and preferences. Schema changes
+are applied in order from `PRAGMA user_version`; the migration list lives in
+`crates/app/src/library/store.rs`. Writes use immediate transactions and reads
+use a consistent read transaction. Game profile directories are named by a
+UUID stored with the game, so profile paths do not reveal or reuse the
+monotonic game ID. Shared runtimes are separate trees; removing a library
+record never removes either.
+`ListProfiles` lists associated and unlinked UUID profiles and measures
+regular-file sizes without following symlinks. Normal library snapshots do not
+walk profile contents. Deletion requires confirmation and rechecks that the
+profile is unlinked under the library lock. Spawn and deletion also share
 `profile-use.lock`. Before releasing it, GameManager records the observed
 child's process identity in `.gamemanager-processes.toml` in the profile. This
 protects the profile after a short-lived CLI exits without changing the
@@ -155,18 +159,30 @@ Older per-game `profiles/<id>/wine` directories are not migrated or deleted.
 
 - `crates/config/scan.toml` — built-in scan depth and exclusion expressions.
 - `crates/config/components.toml` — pinned NW.js/UMU/Python definitions.
-- `$XDG_DATA_HOME/io.choco.gamemanager/library.toml` — games and preferences.
-- `$XDG_DATA_HOME/io.choco.gamemanager/profiles/<id>/` — per-game HOME/XDG/temp.
+- `$XDG_DATA_HOME/io.choco.gamemanager/library.db` — SQLite games and preferences.
+- `$XDG_DATA_HOME/io.choco.gamemanager/library.toml.migrated` — the previous
+  file kept after a successful one-time import.
+- `$XDG_DATA_HOME/io.choco.gamemanager/profiles/<uuid>/` — per-game HOME/XDG.
+  Temporary files live in a short `gamemanager-<prefix>` directory below
+  `$XDG_RUNTIME_DIR` (or `/tmp`) so Chromium's Unix socket stays valid.
 - `$XDG_DATA_HOME/io.choco.gamemanager/runtimes/umu/wine/` — default Wine prefix.
 - `$XDG_DATA_HOME/io.choco.gamemanager/wine-prefixes/<id>/` — named Wine prefixes.
 - `$XDG_DATA_HOME/io.choco.gamemanager/runtimes/` — shared components.
 - `$XDG_DATA_HOME/io.choco.gamemanager/logs/gamemanager.log` — diagnostics.
   `GAMEMANAGER_LOG` overrides the level, `GAMEMANAGER_LOG_STDERR=1` mirrors it.
 
-`Preferences` includes runner-output logging, default library sort and card
-width, scan defaults, log level, and the app-drawn title bar choice. Older files
-deserialize with defaults for missing fields; removed theme/style/view keys from
-the previous UI toolkit are ignored rather than rejecting the document.
+Preferences are stored as JSON in the database and include runner-output
+logging, default library sort and card width, scan defaults, log level, and the
+app-drawn title bar choice. Missing fields use defaults; removed
+theme/style/view keys from the previous UI toolkit are ignored.
+
+The first open of an empty database imports a legacy 0.12 `library.toml`.
+Every game and unlinked numeric profile directory receives a stable UUIDv5
+derived from its old numeric name, so an interrupted migration can be retried
+safely. The old file is renamed to `library.toml.migrated` after the database
+transaction commits. Unsafe active profile paths abort the import rather than
+silently redirecting saves. Close running games before the first upgraded
+start; directory renames are not coordinated with already-open game processes.
 
 ## Extending runners
 
@@ -184,7 +200,7 @@ The built-in implementations cover Native, NW.js, UMU, and External. The
 environment once, and observes the spawned process briefly for startup
 failures. It reaps processes that outlive that check in the background.
 With launch logging enabled, child output and manager diagnostics append to
-the game's `profiles/<id>/launch.log`. The desktop can subscribe to that
+the game's `profiles/<uuid>/launch.log`. The desktop can subscribe to that
 launch's exit status without blocking other actions after the initial check.
 This observes the process GameManager starts, not any detached game or its
 window.

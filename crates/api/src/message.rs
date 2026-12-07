@@ -21,9 +21,9 @@ pub enum Message {
     RemoveGame {
         id: u64,
     },
-    /// Permanently deletes an unused profile directory.
+    /// Permanently deletes an unlinked profile directory.
     RemoveOrphanProfile {
-        id: u64,
+        profile_id: String,
     },
     /// Lists active and unused profiles, including their apparent sizes.
     ListProfiles,
@@ -91,7 +91,7 @@ pub enum Event {
         id: u64,
     },
     OrphanProfileRemoved {
-        id: u64,
+        profile_id: String,
     },
     ProfilesListed(Vec<ProfileSummary>),
     Scanned(Vec<crate::model::ScanCandidate>),
@@ -125,6 +125,13 @@ mod tests {
     fn message_kinds_are_stable_for_logs_and_metrics() {
         assert_eq!(Message::Snapshot.kind(), "Snapshot");
         assert_eq!(Message::RemoveGame { id: 1 }.kind(), "RemoveGame");
+        assert_eq!(
+            Message::RemoveOrphanProfile {
+                profile_id: "00000000-0000-4000-8000-000000000001".into()
+            }
+            .kind(),
+            "RemoveOrphanProfile"
+        );
         assert_eq!(Message::ListProfiles.kind(), "ListProfiles");
         assert_eq!(
             Message::ImportPaths(vec!["/tmp".into()]).kind(),

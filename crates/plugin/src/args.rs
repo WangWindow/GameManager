@@ -37,6 +37,7 @@ mod tests {
     fn game(program: &str, input: PathBuf, title: &str) -> Game {
         Game {
             id: 1,
+            profile_id: "00000000-0000-4000-8000-000000000001".into(),
             title: title.into(),
             root: "/game".into(),
             target: LaunchTarget::External {

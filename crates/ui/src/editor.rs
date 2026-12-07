@@ -417,6 +417,7 @@ mod tests {
             arguments: vec!["--quick".into(), "two words".into()],
             cover: Some(PathBuf::from("/games/cover.png")),
             cover_image: None,
+            profile_id: "00000000-0000-4000-8000-000000000007".into(),
             profile: PathBuf::from("/data/profiles/7"),
             needs_setup: false,
             wine_prefix: Some("default".into()),
