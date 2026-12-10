@@ -10,6 +10,7 @@ use crate::app::GameManager;
 use crate::design::{
     CONTROL_GAP, ROW_GAP, SECTION_GAP, control_icon_button, field_row, section_label,
 };
+use crate::locale::Tr;
 
 /// Which path a file dialog fills.
 #[derive(Clone, Copy)]
@@ -152,7 +153,8 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
 
     let busy = app.busy.is_some();
     let is_new = form.id.is_none();
-    let mut prefix_options: Vec<(String, String)> = vec![(String::new(), "Default".into())];
+    let mut prefix_options: Vec<(String, String)> =
+        vec![(String::new(), cpui::t!("prefix-default").to_string())];
     if let Some(snapshot) = app.snapshot.as_ref() {
         for prefix in &snapshot.wine_list {
             prefix_options.push((prefix.id.clone(), prefix.id.clone()));
@@ -170,26 +172,30 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut remove = false;
 
     ui.dialog("editor")
-        .title(if is_new { "Add game" } else { "Game settings" })
+        .title(if is_new {
+            cpui::t!("editor-add-title")
+        } else {
+            cpui::t!("editor-settings-title")
+        })
         .children(|ui| {
             let chrome = ui.theme().control_height * 2.0 + DIALOG_CHROME_BASE;
             let body_max = (ui.window_size().1 - chrome).clamp(160.0, DIALOG_BODY_MAX);
             ui.scroll().max_h(body_max).w_fill().children(|ui| {
                 ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
                     if let Some(missing) = &form.recovery_missing {
-                        ui.alert(format!(
-                            "The recorded entry no longer exists: {}",
-                            missing.display()
+                        ui.alert(cpui::t!(
+                            "editor-entry-missing",
+                            path = missing.display().to_string()
                         ))
                         .warning();
                     }
-                    section_label(ui, "Identity");
+                    section_label(ui, cpui::t!("section-identity"));
                     ui.card().children(|ui| {
                         ui.column().w_fill().children(|ui| {
-                            field_row(ui, "Title", None, |ui| {
+                            field_row(ui, cpui::t!("field-title"), None::<&str>, |ui| {
                                 ui.text_input(&mut form.title)
-                                    .placeholder("Display name")
-                                    .aria_label("Title")
+                                    .placeholder(cpui::t!("field-title-placeholder"))
+                                    .aria_label(cpui::t!("field-title"))
                                     .w_fill()
                                     .autofocus()
                                     .disabled(busy);
@@ -197,15 +203,15 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             ui.separator();
                             field_row(
                                 ui,
-                                "Entry",
-                                Some("Executable, script, HTML, or folder."),
+                                cpui::t!("field-entry"),
+                                Some(cpui::t!("desc-entry")),
                                 |ui| {
                                     let (changed, chose_entry) = path_picker_control(
                                         ui,
                                         &mut form.entry,
-                                        "/path/to/game",
-                                        "Entry",
-                                        "Choose game entry",
+                                        cpui::t!("placeholder-entry-path"),
+                                        cpui::t!("field-entry"),
+                                        cpui::t!("action-choose-entry"),
                                         IconName::FileOpen,
                                         busy,
                                     );
@@ -220,15 +226,15 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             ui.separator();
                             field_row(
                                 ui,
-                                "Working directory",
-                                Some("Blank uses the entry's folder."),
+                                cpui::t!("field-working-directory"),
+                                Some(cpui::t!("desc-working-directory")),
                                 |ui| {
                                     let (_, chose_root) = path_picker_control(
                                         ui,
                                         &mut form.root,
-                                        "Optional",
-                                        "Working directory",
-                                        "Choose working directory",
+                                        cpui::t!("placeholder-optional"),
+                                        cpui::t!("field-working-directory"),
+                                        cpui::t!("action-choose-working-directory"),
                                         IconName::FolderOpen,
                                         busy,
                                     );
@@ -240,15 +246,15 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             ui.separator();
                             field_row(
                                 ui,
-                                "Cover",
-                                Some("Optional image, or a Windows EXE for its icon."),
+                                cpui::t!("field-cover"),
+                                Some(cpui::t!("desc-cover")),
                                 |ui| {
                                     let (_, chose_cover) = path_picker_control(
                                         ui,
                                         &mut form.cover_text,
-                                        "Optional image or .exe",
-                                        "Cover",
-                                        "Choose a cover image or Windows EXE",
+                                        cpui::t!("placeholder-cover"),
+                                        cpui::t!("field-cover"),
+                                        cpui::t!("action-choose-cover"),
                                         IconName::FileOpen,
                                         busy,
                                     );
@@ -260,18 +266,18 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                         });
                     });
 
-                    section_label(ui, "Launch");
+                    section_label(ui, cpui::t!("section-launch"));
                     ui.card().children(|ui| {
                         ui.column().w_fill().children(|ui| {
                             field_row(
                                 ui,
-                                "Runner",
+                                cpui::t!("field-runner"),
                                 (!form.runner_changed && form.id.is_none())
-                                    .then_some("Inferred from the entry until you change it."),
+                                    .then_some(cpui::t!("desc-runner")),
                                 |ui| {
                                     if ui
                                         .select(&mut form.runner, &RUNNERS)
-                                        .aria_label("Runner")
+                                        .aria_label(cpui::t!("field-runner"))
                                         .w_fill()
                                         .disabled(busy)
                                         .changed()
@@ -284,11 +290,11 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 ui.separator();
                                 field_row(
                                     ui,
-                                    "Wine prefix",
-                                    Some("Defaults to the managed prefix."),
+                                    cpui::t!("field-wine-prefix"),
+                                    Some(cpui::t!("desc-wine-prefix")),
                                     |ui| {
                                         ui.select(&mut selected_prefix, &prefix_options)
-                                            .aria_label("Wine prefix")
+                                            .aria_label(cpui::t!("field-wine-prefix"))
                                             .w_fill()
                                             .disabled(busy);
                                     },
@@ -298,15 +304,15 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 ui.separator();
                                 field_row(
                                     ui,
-                                    "External command",
-                                    Some("Bare names resolve through PATH."),
+                                    cpui::t!("field-external-command"),
+                                    Some(cpui::t!("desc-external-command")),
                                     |ui| {
                                         let (_, chose_command) = path_picker_control(
                                             ui,
                                             &mut form.command,
-                                            "/usr/bin/program",
-                                            "External command",
-                                            "Choose external command",
+                                            cpui::t!("placeholder-external-command"),
+                                            cpui::t!("field-external-command"),
+                                            cpui::t!("action-choose-external-command"),
                                             IconName::FileOpen,
                                             busy,
                                         );
@@ -319,12 +325,12 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                             ui.separator();
                             field_row(
                                 ui,
-                                "Arguments",
-                                Some("One literal argument per line."),
+                                cpui::t!("field-arguments"),
+                                Some(cpui::t!("desc-arguments")),
                                 |ui| {
                                     ui.text_input(&mut form.arguments)
-                                        .placeholder("--fullscreen")
-                                        .aria_label("Arguments")
+                                        .placeholder(cpui::t!("placeholder-arguments"))
+                                        .aria_label(cpui::t!("field-arguments"))
                                         .multiline(3)
                                         .w_fill()
                                         .disabled(busy);
@@ -335,15 +341,15 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
 
                     if let Some(profile) = &form.profile {
                         let exists = profile.is_dir();
-                        section_label(ui, "Storage");
+                        section_label(ui, cpui::t!("section-storage"));
                         ui.card().children(|ui| {
                             field_row(
                                 ui,
-                                "Profile",
+                                cpui::t!("field-profile"),
                                 Some(if exists {
-                                    "Saves and configuration created by the game."
+                                    cpui::t!("desc-profile-exists")
                                 } else {
-                                    "Created when the game first starts."
+                                    cpui::t!("desc-profile-missing")
                                 }),
                                 |ui| {
                                     ui.row().w_fill().items_center().gap(CONTROL_GAP).children(
@@ -357,7 +363,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                             if control_icon_button(
                                                 ui,
                                                 IconName::FolderOpen,
-                                                "Open profile folder",
+                                                cpui::t!("action-open-profile-folder"),
                                             )
                                             .outline()
                                             .disabled(!exists || busy)
@@ -373,7 +379,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                     }
 
                     if !is_new {
-                        section_label(ui, "Maintenance");
+                        section_label(ui, cpui::t!("section-maintenance"));
                         ui.card().children(|ui| {
                             ui.row()
                                 .w_fill()
@@ -383,7 +389,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                     if control_icon_button(
                                         ui,
                                         IconName::FileText,
-                                        "Open launch log",
+                                        cpui::t!("action-open-launch-log"),
                                     )
                                     .outline()
                                     .clicked()
@@ -392,10 +398,10 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                                     }
                                     ui.spacer();
                                     if ui
-                                        .button("Remove from library")
+                                        .button(cpui::t!("action-remove-from-library"))
                                         .ghost()
                                         .icon(IconName::Trash)
-                                        .tooltip("Remove the library entry; files stay.")
+                                        .tooltip(cpui::t!("tooltip-remove-from-library"))
                                         .disabled(busy)
                                         .clicked()
                                     {
@@ -407,12 +413,17 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                 });
             });
             ui.row().w_fill().justify_end().gap(ROW_GAP).children(|ui| {
-                if ui.button("Cancel").outline().disabled(busy).clicked() {
+                if ui
+                    .button(cpui::t!("action-cancel"))
+                    .outline()
+                    .disabled(busy)
+                    .clicked()
+                {
                     cancel = true;
                 }
                 let can_save = !form.title.trim().is_empty() && !form.entry.trim().is_empty();
                 if ui
-                    .button("Save")
+                    .button(cpui::t!("action-save"))
                     .primary()
                     .disabled(busy || !can_save)
                     .clicked()
@@ -432,7 +443,7 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
             .spawn()
             .is_err()
     {
-        ui.toast("Could not open the profile folder").danger();
+        ui.toast(cpui::t!("toast-open-profile-failed")).danger();
     }
     if open_log && let Some(id) = form.id {
         app.reveal_launch_log(id, ui);
@@ -464,12 +475,15 @@ pub(crate) fn editor_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
 fn path_picker_control(
     ui: &mut Ui<'_>,
     value: &mut String,
-    placeholder: &str,
-    field_name: &str,
-    action_name: &str,
+    placeholder: impl std::fmt::Display,
+    field_name: impl std::fmt::Display,
+    action_name: impl std::fmt::Display,
     icon: IconName,
     busy: bool,
 ) -> (bool, bool) {
+    let placeholder = placeholder.to_string();
+    let field_name = field_name.to_string();
+    let action_name = action_name.to_string();
     let mut changed = false;
     let mut picked = false;
     ui.row()
@@ -479,12 +493,12 @@ fn path_picker_control(
         .children(|ui| {
             changed = ui
                 .text_input(value)
-                .placeholder(placeholder)
-                .aria_label(field_name)
+                .placeholder(&placeholder)
+                .aria_label(&field_name)
                 .w_fill()
                 .disabled(busy)
                 .changed();
-            picked = control_icon_button(ui, icon, action_name)
+            picked = control_icon_button(ui, icon, &action_name)
                 .outline()
                 .disabled(busy)
                 .clicked();
@@ -494,15 +508,21 @@ fn path_picker_control(
 
 fn dialog_for(pick: PathPick) -> FileDialog {
     match pick {
-        PathPick::Root => FileDialog::open_folder().title("Choose working directory"),
-        PathPick::Entry => FileDialog::open_file().title("Choose game entry"),
+        PathPick::Root => {
+            FileDialog::open_folder().title(cpui::t!("action-choose-working-directory").to_string())
+        }
+        PathPick::Entry => {
+            FileDialog::open_file().title(cpui::t!("action-choose-entry").to_string())
+        }
         PathPick::Cover => FileDialog::open_file()
-            .title("Choose a cover image or Windows EXE")
+            .title(cpui::t!("action-choose-cover").to_string())
             .filter(
-                "Images and Windows icons",
+                cpui::t!("filter-images-and-icons").to_string(),
                 &["png", "jpg", "jpeg", "webp", "ico", "exe"],
             ),
-        PathPick::Command => FileDialog::open_file().title("Choose external command"),
+        PathPick::Command => {
+            FileDialog::open_file().title(cpui::t!("action-choose-external-command").to_string())
+        }
     }
 }
 
@@ -524,11 +544,11 @@ fn apply_pick(form: &mut EditorForm, pick: PathPick, path: &Path) {
     }
 }
 
-const RUNNERS: [(RunnerKind, &str); 4] = [
-    (RunnerKind::Native, "Native"),
-    (RunnerKind::Nwjs, "NW.js"),
-    (RunnerKind::Umu, "UMU"),
-    (RunnerKind::External, "External"),
+const RUNNERS: [(RunnerKind, Tr); 4] = [
+    (RunnerKind::Native, Tr("runner-native")),
+    (RunnerKind::Nwjs, Tr("runner-nwjs")),
+    (RunnerKind::Umu, Tr("runner-umu")),
+    (RunnerKind::External, Tr("runner-external")),
 ];
 
 #[cfg(test)]

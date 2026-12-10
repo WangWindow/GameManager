@@ -15,6 +15,7 @@ mod editor;
 mod jobs;
 mod launch;
 mod library;
+mod locale;
 mod scan;
 mod settings;
 
@@ -47,10 +48,15 @@ pub fn run(context: Arc<dyn Context>) -> io::Result<()> {
     let custom_title_bar = initial
         .as_ref()
         .is_none_or(|snapshot: &Snapshot| snapshot.preferences.custom_title_bar);
+    let language = initial
+        .as_ref()
+        .map_or_default(|snapshot: &Snapshot| snapshot.preferences.language);
+    let locale = locale::install(language);
     let options = Options::new("GameManager")
         .size(1180, 780)
         .min_size(720, 520)
         .app_id("io.choco.gamemanager")
+        .locale(locale)
         .decorations(!custom_title_bar);
     cpui::run(
         options,

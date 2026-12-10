@@ -82,6 +82,11 @@ A hover tooltip can carry a field's optional formatting hint or default.
 - **Preferences:** a switch carries an accessible name even when its visible
   label is omitted; selects and steppers align at the right. A changed
   title-bar mode shows `Restart to apply` until the next start.
+- **Localization:** interface text comes from CPUI's Fluent catalog in
+  `crates/ui/locales/`. English is the source language and Simplified Chinese
+  ships alongside it. The language row in Settings changes the running
+  interface immediately; the default follows the desktop's preferred
+  languages. The app-drawn title bar keeps its fixed window title.
 - **Destructive actions:** quiet in lists; the confirmation dialog carries the
   warning and explains what will be removed.
 
@@ -89,6 +94,8 @@ A hover tooltip can carry a field's optional formatting hint or default.
 
 Theme and widget-style choices from the previous UI toolkit were removed. The
 remaining preferences are launch logging, log level, scan defaults, library
-sort and view, and the app-drawn title bar. The library remembers the selected
-view. Older preferences without `library_view` default to Cards; the removed
-`card_width`, `theme`, `style`, `view` and `compact_grid` keys are ignored.
+sort and view, the interface language, and the app-drawn title bar. The library
+remembers the selected view. Older preferences without `library_view` default
+to Cards and older documents without `language` follow the system language; the
+removed `card_width`, `theme`, `style`, `view` and `compact_grid` keys are
+ignored.

@@ -41,8 +41,11 @@ concrete `Service`. `gamemanager-log` is a leaf used by the binary, app, config,
 and plugin layers; the UI reads the active path/level through `Snapshot` and
 `Preferences`.
 
-`gamemanager-ui` uses CPUI 0.1.4 directly for widgets, theming, icons, dialogs,
+`gamemanager-ui` uses CPUI 0.2 directly for widgets, theming, icons, dialogs,
 toasts, and file dialogs. There is no project-owned UI component crate.
+Interface text is installed as a CPUI Fluent translation catalog from
+`crates/ui/locales/`; English is the source language and Simplified Chinese is
+a complete second language.
 
 ## Message boundary
 

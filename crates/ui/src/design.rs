@@ -43,14 +43,15 @@ pub(crate) const SETTING_ROW_HEIGHT: f32 = 54.0;
 pub(crate) fn compact_icon_button<'u, 'a>(
     ui: &'u mut Ui<'a>,
     icon: IconName,
-    name: &str,
+    name: impl std::fmt::Display,
 ) -> Element<'u, 'a, Button> {
-    ui.button(name)
+    let name = name.to_string();
+    ui.button(&name)
         .icon(icon)
         .small()
         .icon_only()
-        .aria_label(name)
-        .tooltip(name)
+        .aria_label(&name)
+        .tooltip(&name)
 }
 
 /// An icon action at the default control height, for a field or setting row.
@@ -60,18 +61,25 @@ pub(crate) fn compact_icon_button<'u, 'a>(
 pub(crate) fn control_icon_button<'u, 'a>(
     ui: &'u mut Ui<'a>,
     icon: IconName,
-    name: &str,
+    name: impl std::fmt::Display,
 ) -> Element<'u, 'a, Button> {
-    ui.button(name)
+    let name = name.to_string();
+    ui.button(&name)
         .icon(icon)
         .icon_only()
-        .aria_label(name)
-        .tooltip(name)
+        .aria_label(&name)
+        .tooltip(&name)
 }
 
 /// Draws a `Parent > Current` breadcrumb with a one-line description.
-pub(crate) fn breadcrumb(ui: &mut Ui<'_>, parent: &str, current: &str, description: &str) {
+pub(crate) fn breadcrumb(
+    ui: &mut Ui<'_>,
+    parent: impl std::fmt::Display,
+    current: impl std::fmt::Display,
+    description: impl std::fmt::Display,
+) {
     let theme = ui.theme();
+    let description = description.to_string();
     ui.column().w_fill().gap(2).children(|ui| {
         ui.row().items_center().gap(6).children(|ui| {
             ui.text(parent).text_sm().muted();
@@ -81,13 +89,13 @@ pub(crate) fn breadcrumb(ui: &mut Ui<'_>, parent: &str, current: &str, descripti
             ui.text(current).font_semibold();
         });
         if !description.is_empty() {
-            ui.text(description).text_sm().muted();
+            ui.text(&description).text_sm().muted();
         }
     });
 }
 
 /// Draws the small label above a group of settings or rows.
-pub(crate) fn section_label(ui: &mut Ui<'_>, text: &str) {
+pub(crate) fn section_label(ui: &mut Ui<'_>, text: impl std::fmt::Display) {
     ui.text(text).text_sm().muted();
 }
 
@@ -98,8 +106,8 @@ pub(crate) fn section_label(ui: &mut Ui<'_>, text: &str) {
 /// differ.
 pub(crate) fn setting_row(
     ui: &mut Ui<'_>,
-    title: &str,
-    description: Option<&str>,
+    title: impl std::fmt::Display,
+    description: Option<impl std::fmt::Display>,
     control: impl FnOnce(&mut Ui<'_>),
 ) {
     let control_height = ui.theme().control_height;
@@ -131,8 +139,8 @@ pub(crate) fn setting_row(
 /// on the same vertical edge.
 pub(crate) fn field_row(
     ui: &mut Ui<'_>,
-    label: &str,
-    description: Option<&str>,
+    label: impl std::fmt::Display,
+    description: Option<impl std::fmt::Display>,
     control: impl FnOnce(&mut Ui<'_>),
 ) {
     ui.row()

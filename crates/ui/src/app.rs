@@ -21,17 +21,21 @@ use crate::launch::{
     LaunchFeedback, PendingLaunch, exit_feedback, launch_status, progress_text, waits_for_exit,
 };
 use crate::library;
+use crate::locale::Tr;
 use crate::scan::{self, ScanState};
 use crate::settings;
 
 #[cfg(test)]
 use gamemanager_api::LaunchReport;
 
-const VIEWS: [(View, &str); 2] = [(View::Library, "Library"), (View::Manage, "Manage")];
-const SORTS: [(LibrarySort, &str); 3] = [
-    (LibrarySort::Title, "Title"),
-    (LibrarySort::Added, "Recent"),
-    (LibrarySort::Runner, "Runner"),
+const VIEWS: [(View, Tr); 2] = [
+    (View::Library, Tr("view-library")),
+    (View::Manage, Tr("view-manage")),
+];
+const SORTS: [(LibrarySort, Tr); 3] = [
+    (LibrarySort::Title, Tr("sort-title")),
+    (LibrarySort::Added, Tr("sort-recent")),
+    (LibrarySort::Runner, Tr("sort-runner")),
 ];
 
 /// Top-level pages, following the Bottles header switcher.
@@ -252,10 +256,12 @@ impl GameManager {
                     }
                     Err(error) => {
                         self.pending_launch = None;
-                        self.status = format!("Could not start {title}");
+                        self.status =
+                            cpui::t!("status-could-not-start", title = title.as_str()).to_string();
                         self.launch_feedback = Some(LaunchFeedback {
                             game_id: id,
-                            heading: format!("Couldn't start {title}"),
+                            heading: cpui::t!("feedback-could-not-start", title = title.as_str())
+                                .to_string(),
                             message: error.message,
                             tone: Tone::Danger,
                             log: error.log,
@@ -296,56 +302,57 @@ impl GameManager {
                 {
                     self.launch_feedback = None;
                 }
-                self.status = "Saved".into();
+                self.status = cpui::t!("status-saved").to_string();
                 self.close_editor = true;
                 self.load_snapshot();
             }
             (MessageJob::Removed, Ok(Event::GameRemoved { .. })) => {
-                self.status = "Removed from library".into();
+                self.status = cpui::t!("status-removed").to_string();
                 self.profiles = None;
                 self.load_snapshot();
             }
             (MessageJob::Cleared, Ok(Event::LogCleared)) => {
-                self.status = "Diagnostic log cleared".into();
+                self.status = cpui::t!("status-log-cleared").to_string();
             }
             (MessageJob::Preferences, Ok(Event::PreferencesSaved(preferences))) => {
                 if let Some(snapshot) = self.snapshot.as_mut() {
                     snapshot.preferences = preferences;
                 }
-                self.status = "Preferences saved".into();
+                self.status = cpui::t!("status-preferences-saved").to_string();
             }
             (MessageJob::Profiles, Ok(Event::ProfilesListed(profiles))) => {
                 self.profiles = Some(profiles);
                 self.profiles_loading = false;
                 self.profiles_error = None;
-                self.status = "Profiles loaded".into();
+                self.status = cpui::t!("status-profiles-loaded").to_string();
             }
             (MessageJob::Profiles, Ok(Event::OrphanProfileRemoved { profile_id })) => {
-                self.status = format!("Deleted profile {profile_id}");
+                self.status =
+                    cpui::t!("status-profile-deleted", id = profile_id.as_str()).to_string();
                 self.profiles = None;
                 self.profiles_loading = true;
                 self.dispatch_message(
                     Message::ListProfiles,
                     MessageJob::Profiles,
-                    "Reading profiles…",
+                    cpui::t!("busy-reading-profiles"),
                 );
             }
             (MessageJob::Component, Ok(Event::ComponentChanged(_)))
             | (MessageJob::Python, Ok(Event::PythonInstalled(_)))
             | (MessageJob::WinePrefix, Ok(Event::WinePrepared(_)))
             | (MessageJob::WinePrefix, Ok(Event::WinePrefixPrepared(_))) => {
-                self.status = "Component updated".into();
+                self.status = cpui::t!("status-component-updated").to_string();
                 self.load_snapshot();
             }
             (MessageJob::WinePrefix, Ok(Event::WinePrefixRemoved { id })) => {
-                self.status = format!("Deleted Wine prefix {id}");
+                self.status = cpui::t!("status-wine-prefix-deleted", id = id.as_str()).to_string();
                 self.load_snapshot();
             }
             (MessageJob::WineTool, Ok(Event::WineToolStarted)) => {
-                self.status = "Wine tool started; startup not confirmed".into();
+                self.status = cpui::t!("status-wine-tool-started").to_string();
             }
             (MessageJob::PathsImported, Ok(Event::PathsImported { added, .. })) => {
-                self.status = format!("Imported {added} games");
+                self.status = cpui::t!("status-games-imported", count = added).to_string();
                 self.load_snapshot();
             }
             (MessageJob::Scan, Ok(Event::Scanned(candidates))) => {
@@ -360,14 +367,14 @@ impl GameManager {
                     scan.scanning = false;
                     scan.error = None;
                 }
-                self.status = "Scan finished".into();
+                self.status = cpui::t!("status-scan-finished").to_string();
             }
             (MessageJob::Import, Ok(Event::Imported { count })) => {
                 self.scan = None;
-                self.status = format!("Imported {count} games");
+                self.status = cpui::t!("status-games-imported", count = count).to_string();
                 self.load_snapshot();
             }
-            (_, Ok(_)) => self.status = "Unexpected application response".into(),
+            (_, Ok(_)) => self.status = cpui::t!("status-unexpected-response").to_string(),
             (_, Err(error)) => {
                 match kind {
                     MessageJob::Profiles => {
@@ -387,7 +394,7 @@ impl GameManager {
                     }
                     _ => {}
                 }
-                self.status = format!("Could not complete: {}", error.message)
+                self.status = cpui::t!("status-failed", error = error.message.as_str()).to_string();
             }
         }
     }
@@ -417,7 +424,7 @@ impl GameManager {
         let Some(waker) = self.waker.clone() else {
             return;
         };
-        self.busy = Some("Loading library…".into());
+        self.busy = Some(cpui::t!("busy-loading-library").to_string());
         self.progress = None;
         self.error = None;
         jobs::load_snapshot(self.context.clone(), self.tx.clone(), waker);
@@ -446,7 +453,7 @@ impl GameManager {
         self.dispatch_message(
             Message::SavePreferences(preferences),
             MessageJob::Preferences,
-            "Saving preferences…",
+            cpui::t!("busy-saving-preferences"),
         );
     }
 
@@ -454,7 +461,7 @@ impl GameManager {
         &mut self,
         message: Message,
         job: MessageJob,
-        label: &str,
+        label: impl std::fmt::Display,
     ) -> bool {
         if self.busy.is_some() {
             return false;
@@ -462,7 +469,7 @@ impl GameManager {
         let Some(waker) = self.waker.clone() else {
             return false;
         };
-        self.busy = Some(label.into());
+        self.busy = Some(label.to_string());
         self.progress = None;
         self.error = None;
         jobs::dispatch(self.context.clone(), self.tx.clone(), waker, message, job);
@@ -479,14 +486,14 @@ impl GameManager {
             .and_then(|snapshot| snapshot.games.iter().find(|game| game.id == id))
             .cloned()
         else {
-            self.status = "That game is no longer in the library.".into();
+            self.status = cpui::t!("status-game-missing").to_string();
             return;
         };
         let Some(waker) = self.waker.clone() else {
             return;
         };
-        self.busy = Some(format!("Starting {}…", game.title));
-        self.status = format!("Starting {}…", game.title);
+        self.busy = Some(cpui::t!("busy-starting-game", title = game.title.as_str()).to_string());
+        self.status = cpui::t!("busy-starting-game", title = game.title.as_str()).to_string();
         self.progress = None;
         self.launch_feedback = None;
         self.pending_launch = None;
@@ -515,7 +522,7 @@ impl GameManager {
             None => Message::AddGame(draft),
         };
         self.editor = Some(form);
-        self.dispatch_message(message, MessageJob::Saved, "Saving…");
+        self.dispatch_message(message, MessageJob::Saved, cpui::t!("busy-saving"));
     }
 
     pub(crate) fn open_editor(&mut self, ui: &mut Ui<'_>, id: Option<u64>) {
@@ -530,7 +537,7 @@ impl GameManager {
                     .and_then(|snapshot| snapshot.games.iter().find(|game| game.id == id))
                     .cloned()
                 else {
-                    self.status = "That game is no longer in the library.".into();
+                    self.status = cpui::t!("status-game-missing").to_string();
                     return;
                 };
                 EditorForm::from_game(&game)
@@ -567,18 +574,21 @@ impl GameManager {
                     .spawn()
                     .is_err()
                 {
-                    ui.toast("Could not open the launch log").danger();
+                    ui.toast(cpui::t!("toast-open-launch-log-failed")).danger();
                 }
             }
             _ => {
-                ui.toast("No launch log has been recorded for this game.")
-                    .primary();
+                ui.toast(cpui::t!("toast-no-launch-log")).primary();
             }
         }
     }
 
     pub(crate) fn remove_game(&mut self, id: u64) {
-        if self.dispatch_message(Message::RemoveGame { id }, MessageJob::Removed, "Removing…") {
+        if self.dispatch_message(
+            Message::RemoveGame { id },
+            MessageJob::Removed,
+            cpui::t!("busy-removing"),
+        ) {
             self.remove_id = None;
         }
     }
@@ -633,7 +643,7 @@ impl GameManager {
             .children(|ui| {
                 ui.segmented(&mut self.view)
                     .small()
-                    .aria_label("Section")
+                    .aria_label(cpui::t!("section-switcher"))
                     .children(|group| {
                         for (view, label) in VIEWS {
                             group.item(view, label);
@@ -642,7 +652,7 @@ impl GameManager {
                 ui.spacer();
                 if library {
                     if ui
-                        .button("Add game")
+                        .button(cpui::t!("action-add-game"))
                         .icon(IconName::Plus)
                         .primary()
                         .small()
@@ -652,7 +662,7 @@ impl GameManager {
                         actions.add = true;
                     }
                     if ui
-                        .button("Scan")
+                        .button(cpui::t!("action-scan"))
                         .icon(IconName::Folder)
                         .outline()
                         .small()
@@ -663,12 +673,12 @@ impl GameManager {
                     }
                 }
                 if ui
-                    .button("Refresh")
+                    .button(cpui::t!("action-refresh"))
                     .icon(IconName::Refresh)
                     .ghost()
                     .small()
                     .icon_only()
-                    .tooltip("Refresh")
+                    .tooltip(cpui::t!("action-refresh"))
                     .disabled(busy)
                     .clicked()
                 {
@@ -689,10 +699,10 @@ impl GameManager {
                 .children(|ui| {
                     ui.text_input(&mut self.search)
                         .icon(IconName::Search)
-                        .placeholder("Search games")
+                        .placeholder(cpui::t!("search-games"))
                         .w(280);
                     ui.spacer();
-                    ui.text("Sort").text_sm().muted();
+                    ui.text(cpui::t!("label-sort")).text_sm().muted();
                     if ui
                         .select(&mut self.sort, &SORTS)
                         .w(140)
@@ -705,18 +715,18 @@ impl GameManager {
                     let view_changed = ui.row().disabled(view_disabled).children(|ui| {
                         ui.segmented(&mut self.library_view)
                             .small()
-                            .aria_label("Library view")
+                            .aria_label(cpui::t!("library-view"))
                             .children(|group| {
                                 group
-                                    .item(LibraryView::Cards, "Cards")
+                                    .item(LibraryView::Cards, cpui::t!("view-cards"))
                                     .icon(IconName::Modules)
                                     .icon_only()
-                                    .tooltip("Cards");
+                                    .tooltip(cpui::t!("view-cards"));
                                 group
-                                    .item(LibraryView::List, "List")
+                                    .item(LibraryView::List, cpui::t!("view-list"))
                                     .icon(IconName::List)
                                     .icon_only()
-                                    .tooltip("List");
+                                    .tooltip(cpui::t!("view-list"));
                             })
                     });
                     if view_changed {
@@ -752,11 +762,13 @@ impl GameManager {
                     ui.spinner();
                 }
                 if status.is_empty() {
-                    ui.text("Ready").text_sm().muted().w_fill();
+                    ui.text(cpui::t!("status-ready")).text_sm().muted().w_fill();
                 } else {
                     ui.text(status).text_sm().muted().truncate().w_fill();
                 }
-                ui.text(format!("{count} games")).text_sm().muted();
+                ui.text(cpui::t!("status-games", count = count))
+                    .text_sm()
+                    .muted();
             });
     }
 
@@ -819,7 +831,7 @@ impl App for GameManager {
             self.dispatch_message(
                 Message::ImportPaths(paths),
                 MessageJob::PathsImported,
-                "Importing dropped items…",
+                cpui::t!("busy-importing-dropped"),
             );
         }
         editor::editor_dialog(self, ui);
@@ -874,6 +886,7 @@ mod render_tests {
     }
 
     pub(super) fn snapshot() -> Snapshot {
+        crate::locale::use_english();
         let mut needs_setup = game(3, "Needs Setup", RunnerKind::Umu);
         needs_setup.needs_setup = true;
         Snapshot {

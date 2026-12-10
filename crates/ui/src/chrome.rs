@@ -15,18 +15,23 @@ pub(crate) fn window_controls(ui: &mut Ui<'_>) {
 
     ui.row().items_center().gap(2).children(|ui| {
         if ui
-            .button("Minimize")
+            .button(cpui::t!("window-minimize"))
             .icon(IconName::Minus)
             .ghost()
             .small()
             .icon_only()
-            .tooltip("Minimize")
+            .tooltip(cpui::t!("window-minimize"))
             .clicked()
         {
             minimize = true;
         }
+        let toggle = if maximized {
+            "window-restore"
+        } else {
+            "window-maximize"
+        };
         if ui
-            .button(if maximized { "Restore" } else { "Maximize" })
+            .button(cpui::t!(toggle))
             .icon(if maximized {
                 IconName::WindowRestore
             } else {
@@ -35,18 +40,18 @@ pub(crate) fn window_controls(ui: &mut Ui<'_>) {
             .ghost()
             .small()
             .icon_only()
-            .tooltip(if maximized { "Restore" } else { "Maximize" })
+            .tooltip(cpui::t!(toggle))
             .clicked()
         {
             toggle_maximize = true;
         }
         if ui
-            .button("Close")
+            .button(cpui::t!("window-close"))
             .icon(IconName::Close)
             .ghost()
             .small()
             .icon_only()
-            .tooltip("Close")
+            .tooltip(cpui::t!("window-close"))
             .clicked()
         {
             close = true;

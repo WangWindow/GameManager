@@ -5,8 +5,10 @@ A Linux game launcher.
 > The desktop is rebuilt on CPUI with Add/Edit, Scan, launch, drag-and-drop,
 > Components, Python, Profiles, Maintenance, covers, and an app-drawn title
 > bar. The current source offers compact cards and a list view; switch
-> between them next to the library's sort control. Per-prefix environment
-> settings are not restored yet.
+> between them next to the library's sort control. The interface follows the
+> desktop language by default and switches between English and Simplified
+> Chinese in **Manage > Settings**. Per-prefix environment settings are not
+> restored yet.
 
 ## Install
 

@@ -37,7 +37,7 @@ gamemanager-sandbox = { path = "crates/sandbox" }
 gamemanager-ui = { path = "crates/ui" }
 
 # External crates
-cpui = { version = "=0.2.0", default-features = false }
+cpui = { version = "=0.2.0", default-features = false, features = ["i18n"] }
 clap = { version = "4.6", features = ["derive"] }
 flate2 = "1"
 icoextract_rs = { version = "0.1.2", default-features = false }

@@ -146,6 +146,7 @@ fn preferences_and_errors_round_trip() {
         record_logs: false,
         sort: LibrarySort::Runner,
         library_view: LibraryView::List,
+        language: gamemanager_api::Language::Chinese,
         log_level: Level::Debug,
         custom_title_bar: true,
         scan: ScanOptions {

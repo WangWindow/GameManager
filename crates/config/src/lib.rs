@@ -15,5 +15,5 @@ pub use covers::{
 };
 pub use gamemanager_log::Level;
 pub use paths::{DATABASE_FILE, LEGACY_LIBRARY_FILE, Paths};
-pub use preferences::{LibrarySort, LibraryView, Preferences};
+pub use preferences::{Language, LibrarySort, LibraryView, Preferences};
 pub use scan::{MAX_DEPTH, MAX_EXCLUSIONS, ScanOptions};

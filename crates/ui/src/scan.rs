@@ -11,6 +11,7 @@ use gamemanager_api::{
 
 use crate::app::GameManager;
 use crate::jobs::MessageJob;
+use crate::locale::{self, Tr};
 
 /// One scan session, kept while the dialog is open.
 pub(crate) struct ScanState {
@@ -53,7 +54,7 @@ impl ScanState {
             exclude.push(line.to_owned());
         }
         if self.depth > MAX_DEPTH || exclude.len() > MAX_EXCLUSIONS {
-            return Err("Scan depth must be 0–16 and exclusions at most 64.".into());
+            return Err(cpui::t!("scan-validation-bounds").to_string());
         }
         Ok(ScanOptions {
             depth: self.depth,
@@ -109,135 +110,144 @@ pub(crate) fn scan_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut import = false;
     let mut close = false;
 
-    ui.dialog("scan").title("Scan a folder").children(|ui| {
-        ui.row().w_fill().gap(6).children(|ui| {
-            ui.text_input(&mut scan.directory_text)
-                .placeholder("/path/to/games")
-                .w_fill()
-                .disabled(busy || scan.scanning);
-            if ui
-                .button("Browse…")
-                .small()
-                .disabled(busy || scan.scanning)
-                .clicked()
-            {
-                browse = true;
-            }
-        });
-        ui.row().w_fill().items_center().gap(6).children(|ui| {
-            ui.text("Depth").w_fill();
-            if ui
-                .button("−")
-                .small()
-                .outline()
-                .disabled(scan.depth == 0 || busy)
-                .clicked()
-            {
-                scan.depth = scan.depth.saturating_sub(1);
-            }
-            ui.text(scan.depth);
-            if ui
-                .button("+")
-                .small()
-                .outline()
-                .disabled(scan.depth >= MAX_DEPTH || busy)
-                .clicked()
-            {
-                scan.depth += 1;
-            }
-            ui.select(&mut scan.preferred, &RUNNERS)
-                .w(120)
-                .disabled(busy || scan.scanning);
-        });
-        ui.text_input(&mut scan.exclusions)
-            .placeholder("Exclusion regular expressions, one per line")
-            .multiline(3)
-            .w_fill()
-            .disabled(busy);
-        if let Some(message) = &scan.error {
-            ui.alert(message).danger();
-        }
-        if scan.scanning {
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.spinner();
-                ui.text("Scanning folder…").muted();
-            });
-        } else if scan.scanned {
-            let eligible = scan.selected_count();
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.text(format!("{eligible} selected")).muted().w_fill();
+    ui.dialog("scan")
+        .title(cpui::t!("scan-title"))
+        .children(|ui| {
+            ui.row().w_fill().gap(6).children(|ui| {
+                ui.text_input(&mut scan.directory_text)
+                    .placeholder(cpui::t!("placeholder-scan-path"))
+                    .w_fill()
+                    .disabled(busy || scan.scanning);
                 if ui
-                    .button(format!("Import {eligible}"))
-                    .primary()
+                    .button(cpui::t!("action-browse"))
                     .small()
-                    .disabled(eligible == 0 || busy)
+                    .disabled(busy || scan.scanning)
                     .clicked()
                 {
-                    import = true;
+                    browse = true;
                 }
             });
-            let mut selected = scan.selected.clone();
-            let mut entries = scan.entry.clone();
-            ui.list(scan.candidates.len())
-                .row_height(34)
-                .h(260)
-                .show(|ui, index| {
-                    let candidate = &scan.candidates[index];
-                    let mut checked = selected.get(index).copied().unwrap_or(false);
-                    ui.row().w_fill().items_center().gap(8).children(|ui| {
-                        if ui
-                            .checkbox(&mut checked, &candidate.title)
-                            .disabled(candidate.duplicate || busy || scan.scanning)
-                            .changed()
-                        {
-                            selected[index] = checked;
-                        }
-                        if candidate.duplicate {
-                            ui.badge("Already imported");
-                        } else {
-                            let mut chosen = entries.get(index).copied().unwrap_or_default();
-                            let options: Vec<(usize, String)> = candidate
-                                .entries
-                                .iter()
-                                .enumerate()
-                                .map(|(entry_index, entry)| {
-                                    (
-                                        entry_index,
-                                        format!(
-                                            "{} · {}",
-                                            entry.runner.label(),
-                                            entry.path.display()
-                                        ),
-                                    )
-                                })
-                                .collect();
-                            ui.select(&mut chosen, &options).small().w_fill();
-                            entries[index] = chosen;
-                        }
-                    });
+            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                ui.text(cpui::t!("label-depth")).w_fill();
+                if ui
+                    .button("−")
+                    .small()
+                    .outline()
+                    .disabled(scan.depth == 0 || busy)
+                    .clicked()
+                {
+                    scan.depth = scan.depth.saturating_sub(1);
+                }
+                ui.text(scan.depth);
+                if ui
+                    .button("+")
+                    .small()
+                    .outline()
+                    .disabled(scan.depth >= MAX_DEPTH || busy)
+                    .clicked()
+                {
+                    scan.depth += 1;
+                }
+                ui.select(&mut scan.preferred, &RUNNERS)
+                    .w(120)
+                    .disabled(busy || scan.scanning);
+            });
+            ui.text_input(&mut scan.exclusions)
+                .placeholder(cpui::t!("placeholder-exclusions"))
+                .multiline(3)
+                .w_fill()
+                .disabled(busy);
+            if let Some(message) = &scan.error {
+                ui.alert(message).danger();
+            }
+            if scan.scanning {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.spinner();
+                    ui.text(cpui::t!("scan-scanning")).muted();
                 });
-            scan.selected = selected;
-            scan.entry = entries;
-        }
-        ui.row().w_fill().justify_end().gap(8).children(|ui| {
-            if ui.button("Close").outline().disabled(busy).clicked() {
-                close = true;
+            } else if scan.scanned {
+                let eligible = scan.selected_count();
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.text(cpui::t!("scan-selected", count = eligible))
+                        .muted()
+                        .w_fill();
+                    if ui
+                        .button(cpui::t!("action-import-count", count = eligible))
+                        .primary()
+                        .small()
+                        .disabled(eligible == 0 || busy)
+                        .clicked()
+                    {
+                        import = true;
+                    }
+                });
+                let mut selected = scan.selected.clone();
+                let mut entries = scan.entry.clone();
+                ui.list(scan.candidates.len())
+                    .row_height(34)
+                    .h(260)
+                    .show(|ui, index| {
+                        let candidate = &scan.candidates[index];
+                        let mut checked = selected.get(index).copied().unwrap_or(false);
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            if ui
+                                .checkbox(&mut checked, &candidate.title)
+                                .disabled(candidate.duplicate || busy || scan.scanning)
+                                .changed()
+                            {
+                                selected[index] = checked;
+                            }
+                            if candidate.duplicate {
+                                ui.badge(cpui::t!("badge-already-imported"));
+                            } else {
+                                let mut chosen = entries.get(index).copied().unwrap_or_default();
+                                let options: Vec<(usize, String)> = candidate
+                                    .entries
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(entry_index, entry)| {
+                                        (
+                                            entry_index,
+                                            format!(
+                                                "{} · {}",
+                                                locale::runner(entry.runner),
+                                                entry.path.display()
+                                            ),
+                                        )
+                                    })
+                                    .collect();
+                                ui.select(&mut chosen, &options).small().w_fill();
+                                entries[index] = chosen;
+                            }
+                        });
+                    });
+                scan.selected = selected;
+                scan.entry = entries;
             }
-            if ui
-                .button("Scan")
-                .primary()
-                .disabled(busy || scan.scanning || scan.directory_text.trim().is_empty())
-                .clicked()
-            {
-                start = true;
-            }
+            ui.row().w_fill().justify_end().gap(8).children(|ui| {
+                if ui
+                    .button(cpui::t!("action-close"))
+                    .outline()
+                    .disabled(busy)
+                    .clicked()
+                {
+                    close = true;
+                }
+                if ui
+                    .button(cpui::t!("action-scan"))
+                    .primary()
+                    .disabled(busy || scan.scanning || scan.directory_text.trim().is_empty())
+                    .clicked()
+                {
+                    start = true;
+                }
+            });
         });
-    });
 
     if browse {
         ui.show_file_dialog(
             "scan-folder",
-            FileDialog::open_folder().title("Choose a games folder"),
+            FileDialog::open_folder().title(cpui::t!("dialog-choose-games-folder").to_string()),
         );
     }
     if start {
@@ -254,7 +264,7 @@ pub(crate) fn scan_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
                 app.dispatch_message(
                     Message::Scan(ScanRequest { directory, options }),
                     MessageJob::Scan,
-                    "Scanning folder…",
+                    cpui::t!("scan-scanning"),
                 );
                 return;
             }
@@ -267,7 +277,7 @@ pub(crate) fn scan_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
         app.dispatch_message(
             Message::Import(selections),
             MessageJob::Import,
-            "Importing selected games…",
+            cpui::t!("busy-importing-selected"),
         );
         return;
     }
@@ -281,10 +291,10 @@ pub(crate) fn scan_dialog(app: &mut GameManager, ui: &mut Ui<'_>) {
     }
 }
 
-const RUNNERS: [(RunnerKind, &str); 3] = [
-    (RunnerKind::Native, "Native"),
-    (RunnerKind::Nwjs, "NW.js"),
-    (RunnerKind::Umu, "UMU"),
+const RUNNERS: [(RunnerKind, Tr); 3] = [
+    (RunnerKind::Native, Tr("runner-native")),
+    (RunnerKind::Nwjs, Tr("runner-nwjs")),
+    (RunnerKind::Umu, Tr("runner-umu")),
 ];
 
 #[cfg(test)]

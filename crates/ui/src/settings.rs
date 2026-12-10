@@ -4,7 +4,7 @@ use std::path::Path;
 
 use cpui::{FileDialog, FileDialogOutcome, IconName, Ui};
 
-use gamemanager_api::{Level, MAX_DEPTH, Message};
+use gamemanager_api::{Language, Level, MAX_DEPTH, Message};
 
 use crate::app::{GameManager, ManageTab};
 use crate::design::{
@@ -12,45 +12,52 @@ use crate::design::{
     compact_icon_button, control_icon_button, section_label, setting_row,
 };
 use crate::jobs::MessageJob;
+use crate::locale::{self, Tr};
 
-const LEVELS: [(Level, &str); 5] = [
-    (Level::Error, "Error"),
-    (Level::Warn, "Warning"),
-    (Level::Info, "Info"),
-    (Level::Debug, "Debug"),
-    (Level::Trace, "Trace"),
+const LEVELS: [(Level, Tr); 5] = [
+    (Level::Error, Tr("level-error")),
+    (Level::Warn, Tr("level-warning")),
+    (Level::Info, Tr("level-info")),
+    (Level::Debug, Tr("level-debug")),
+    (Level::Trace, Tr("level-trace")),
 ];
 
-const MANAGE_PAGES: [(ManageTab, IconName, &str, &str); 5] = [
+const LANGUAGES: [(Language, Tr); 3] = [
+    (Language::System, Tr("language-system")),
+    (Language::English, Tr("language-english")),
+    (Language::Chinese, Tr("language-chinese")),
+];
+
+const MANAGE_PAGES: [(ManageTab, IconName, Tr, Tr); 5] = [
     (
         ManageTab::Components,
         IconName::Modules,
-        "Components",
-        "Runners, Wine prefixes, and launch tools.",
+        Tr("manage-components-label"),
+        Tr("manage-components-description"),
     ),
     (
         ManageTab::Python,
         IconName::Code,
-        "Python",
-        "Managed interpreter and virtual environment for Python games.",
+        Tr("manage-python-label"),
+        Tr("manage-python-description"),
     ),
     (
         ManageTab::Profiles,
         IconName::User,
-        "Profiles",
-        "Saves and configuration kept after a game is removed.",
+        Tr("manage-profiles-label"),
+        Tr("manage-profiles-description"),
     ),
     (
         ManageTab::Maintenance,
         IconName::Wrench,
-        "Maintenance",
-        "Data folders, the diagnostic log, and cleanup.",
+        Tr("manage-maintenance-label"),
+        Tr("manage-maintenance-description"),
     ),
     (
         ManageTab::Settings,
         IconName::Gear,
-        "Settings",
-        "Library, launching, scanning, and window preferences.",
+        Tr("manage-settings-label"),
+        Tr("manage-settings-description"),
     ),
 ];
 
@@ -59,7 +66,12 @@ pub(crate) fn manage(app: &mut GameManager, ui: &mut Ui<'_>) {
     let query = app.manage_search.trim().to_lowercase();
     let pages: Vec<_> = MANAGE_PAGES
         .iter()
-        .filter(|(_, _, label, _)| label.to_lowercase().contains(&query))
+        .filter(|(_, _, label, _)| {
+            cpui::t!(label.0)
+                .to_string()
+                .to_lowercase()
+                .contains(&query)
+        })
         .collect();
     let selected = pages
         .iter()
@@ -79,8 +91,8 @@ pub(crate) fn manage(app: &mut GameManager, ui: &mut Ui<'_>) {
             ui.card().w(240).h_fill().children(|ui| {
                 ui.text_input(&mut app.manage_search)
                     .icon(IconName::Search)
-                    .placeholder("Search settings")
-                    .aria_label("Search settings")
+                    .placeholder(cpui::t!("manage-search-placeholder"))
+                    .aria_label(cpui::t!("manage-search-placeholder"))
                     .w_fill();
                 ui.column().w_fill().gap(CONTROL_GAP).children(|ui| {
                     for (tab, icon, label, _) in &pages {
@@ -92,12 +104,12 @@ pub(crate) fn manage(app: &mut GameManager, ui: &mut Ui<'_>) {
             ui.column().w_fill().h_fill().gap(ROW_GAP).children(|ui| {
                 if pages.is_empty() {
                     ui.card().w_fill().children(|ui| {
-                        ui.text("No matching management pages.").text_sm().muted();
+                        ui.text(cpui::t!("manage-no-matches")).text_sm().muted();
                     });
                 } else if let Some((_, _, label, description)) =
                     MANAGE_PAGES.iter().find(|(tab, _, _, _)| *tab == selected)
                 {
-                    breadcrumb(ui, "Manage", label, description);
+                    breadcrumb(ui, cpui::t!("manage-breadcrumb"), label, description);
                     ui.scroll().w_fill().h_fill().children(|ui| match selected {
                         ManageTab::Components => components(app, ui),
                         ManageTab::Python => python(app, ui),
@@ -107,7 +119,7 @@ pub(crate) fn manage(app: &mut GameManager, ui: &mut Ui<'_>) {
                     });
                 } else {
                     ui.card().w_fill().children(|ui| {
-                        ui.text("No matching management pages.").text_sm().muted();
+                        ui.text(cpui::t!("manage-no-matches")).text_sm().muted();
                     });
                 }
             });
@@ -143,7 +155,7 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                             program: Some(program.clone()),
                         },
                         MessageJob::WineTool,
-                        "Starting Wine tool…",
+                        cpui::t!("busy-starting-wine-tool"),
                     );
                 }
             }
@@ -156,7 +168,7 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
     }
 
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
-        section_label(ui, "Shared components");
+        section_label(ui, cpui::t!("section-shared-components"));
         ui.card().children(|ui| {
             ui.column().w_fill().children(|ui| {
                 for (index, status) in components.iter().enumerate() {
@@ -178,15 +190,16 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                                     .truncate();
                             });
                             if let Some(version) = &status.version {
-                                ui.badge(format!("Installed · {version}")).success();
+                                ui.badge(cpui::t!("badge-installed", version = version.as_str()))
+                                    .success();
                                 if ui
-                                    .button(
-                                        if status.component == gamemanager_api::Component::Nwjs {
-                                            "Update"
-                                        } else {
-                                            "Repair"
-                                        },
-                                    )
+                                    .button(cpui::t!(if status.component
+                                        == gamemanager_api::Component::Nwjs
+                                    {
+                                        "action-update"
+                                    } else {
+                                        "action-repair"
+                                    }))
                                     .small()
                                     .outline()
                                     .disabled(busy)
@@ -194,13 +207,19 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 {
                                     update = Some(status.component);
                                 }
-                                if ui.button("Remove").small().ghost().disabled(busy).clicked() {
+                                if ui
+                                    .button(cpui::t!("action-remove"))
+                                    .small()
+                                    .ghost()
+                                    .disabled(busy)
+                                    .clicked()
+                                {
                                     confirm_remove = Some(status.component);
                                 }
                             } else {
-                                ui.badge("Not installed").warning();
+                                ui.badge(cpui::t!("badge-not-installed")).warning();
                                 if ui
-                                    .button("Install")
+                                    .button(cpui::t!("action-install"))
                                     .small()
                                     .primary()
                                     .disabled(busy)
@@ -217,7 +236,7 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
             });
         });
 
-        section_label(ui, "Wine prefixes");
+        section_label(ui, cpui::t!("section-wine-prefixes"));
         ui.card().children(|ui| {
             ui.column().w_fill().children(|ui| {
                 ui.row()
@@ -227,7 +246,7 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                     .py(ROW_PADDING_Y)
                     .children(|ui| {
                         ui.column().gap(2).w_fill().children(|ui| {
-                            ui.text("Default prefix").font_semibold();
+                            ui.text(cpui::t!("label-default-prefix")).font_semibold();
                             ui.text(default_wine.directory.display())
                                 .text_sm()
                                 .mono()
@@ -235,16 +254,16 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 .truncate();
                         });
                         if default_wine.ready {
-                            ui.badge("Ready").success();
+                            ui.badge(cpui::t!("badge-ready")).success();
                         } else {
-                            ui.badge("Not ready").warning();
+                            ui.badge(cpui::t!("badge-not-ready")).warning();
                         }
                         if ui
-                            .button(if default_wine.ready {
-                                "Repair"
+                            .button(cpui::t!(if default_wine.ready {
+                                "action-repair"
                             } else {
-                                "Create"
-                            })
+                                "action-create"
+                            }))
                             .small()
                             .outline()
                             .disabled(busy)
@@ -253,9 +272,9 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                             prepare_default = true;
                         }
                         if ui
-                            .button("Winecfg")
-                            .aria_label("Configure this prefix with Winecfg")
-                            .tooltip("Configure this prefix with Winecfg")
+                            .button(cpui::t!("action-winecfg"))
+                            .aria_label(cpui::t!("aria-configure-prefix"))
+                            .tooltip(cpui::t!("aria-configure-prefix"))
                             .small()
                             .outline()
                             .disabled(busy || !default_wine.ready)
@@ -264,9 +283,9 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                             winecfg = Some(None);
                         }
                         if ui
-                            .button("Run…")
-                            .aria_label("Run a program in this prefix")
-                            .tooltip("Run a program in this prefix")
+                            .button(cpui::t!("action-run"))
+                            .aria_label(cpui::t!("aria-run-in-prefix"))
+                            .tooltip(cpui::t!("aria-run-in-prefix"))
                             .small()
                             .outline()
                             .disabled(busy || !default_wine.ready)
@@ -292,12 +311,12 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                                     .truncate();
                             });
                             if prefix.ready {
-                                ui.badge("Ready").success();
+                                ui.badge(cpui::t!("badge-ready")).success();
                             } else {
-                                ui.badge("Not ready").warning();
+                                ui.badge(cpui::t!("badge-not-ready")).warning();
                             }
                             if ui
-                                .button("Repair")
+                                .button(cpui::t!("action-repair"))
                                 .small()
                                 .outline()
                                 .disabled(busy)
@@ -306,9 +325,9 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 prepare = Some(prefix.id.clone());
                             }
                             if ui
-                                .button("Winecfg")
-                                .aria_label("Configure this prefix with Winecfg")
-                                .tooltip("Configure this prefix with Winecfg")
+                                .button(cpui::t!("action-winecfg"))
+                                .aria_label(cpui::t!("aria-configure-prefix"))
+                                .tooltip(cpui::t!("aria-configure-prefix"))
                                 .small()
                                 .outline()
                                 .disabled(busy || !prefix.ready)
@@ -317,9 +336,9 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                                 winecfg = Some(Some(prefix.id.clone()));
                             }
                             if ui
-                                .button("Run…")
-                                .aria_label("Run a program in this prefix")
-                                .tooltip("Run a program in this prefix")
+                                .button(cpui::t!("action-run"))
+                                .aria_label(cpui::t!("aria-run-in-prefix"))
+                                .tooltip(cpui::t!("aria-run-in-prefix"))
                                 .small()
                                 .outline()
                                 .disabled(busy || !prefix.ready)
@@ -327,7 +346,13 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                             {
                                 run_program = Some(Some(prefix.id.clone()));
                             }
-                            if ui.button("Delete").small().ghost().disabled(busy).clicked() {
+                            if ui
+                                .button(cpui::t!("action-delete"))
+                                .small()
+                                .ghost()
+                                .disabled(busy)
+                                .clicked()
+                            {
                                 delete_prefix = Some(prefix.id.clone());
                             }
                         });
@@ -339,13 +364,13 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                     .gap(ROW_GAP)
                     .py(ROW_PADDING_Y)
                     .children(|ui| {
-                        ui.text("New prefix").w_fill();
+                        ui.text(cpui::t!("label-new-prefix")).w_fill();
                         ui.text_input(&mut app.new_prefix)
-                            .placeholder("lowercase-name")
-                            .aria_label("New Wine prefix name")
+                            .placeholder(cpui::t!("placeholder-prefix-name"))
+                            .aria_label(cpui::t!("aria-new-prefix-name"))
                             .w(240);
                         if ui
-                            .button("Create")
+                            .button(cpui::t!("action-create"))
                             .primary()
                             .disabled(busy || app.new_prefix.trim().is_empty())
                             .clicked()
@@ -367,7 +392,7 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                 action: gamemanager_api::ComponentAction::Install,
             },
             MessageJob::Component,
-            "Installing component…",
+            cpui::t!("busy-installing-component"),
         );
     }
     if let Some(component) = update {
@@ -377,7 +402,7 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                 action: gamemanager_api::ComponentAction::Update,
             },
             MessageJob::Component,
-            "Updating component…",
+            cpui::t!("busy-updating-component"),
         );
     }
     if let Some(component) = confirm_remove {
@@ -388,14 +413,14 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
         app.dispatch_message(
             Message::PrepareWine,
             MessageJob::WinePrefix,
-            "Preparing default Wine prefix…",
+            cpui::t!("busy-preparing-default-prefix"),
         );
     }
     if let Some(id) = prepare {
         app.dispatch_message(
             Message::PrepareWinePrefix { id },
             MessageJob::WinePrefix,
-            "Preparing Wine prefix…",
+            cpui::t!("busy-preparing-prefix"),
         );
     }
     if let Some(id) = delete_prefix {
@@ -409,14 +434,14 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
                 program: None,
             },
             MessageJob::WineTool,
-            "Starting Wine configuration…",
+            cpui::t!("busy-starting-wine-configuration"),
         );
     }
     if let Some(prefix) = run_program {
         app.wine_tool_prefix = Some(prefix);
         ui.show_file_dialog(
             "wine-program",
-            FileDialog::open_file().title("Choose a Windows program"),
+            FileDialog::open_file().title(cpui::t!("dialog-choose-windows-program").to_string()),
         );
     }
     if create_prefix {
@@ -424,13 +449,13 @@ fn components(app: &mut GameManager, ui: &mut Ui<'_>) {
         if let Err(error) = gamemanager_api::validate_wine_prefix_id(&id) {
             app.new_prefix_error = Some(error.to_string());
         } else if prefixes.iter().any(|prefix| prefix.id == id) {
-            app.new_prefix_error = Some("A prefix with this name already exists.".into());
+            app.new_prefix_error = Some(cpui::t!("error-prefix-exists").to_string());
         } else {
             app.new_prefix_error = None;
             app.dispatch_message(
                 Message::PrepareWinePrefix { id },
                 MessageJob::WinePrefix,
-                "Preparing Wine prefix…",
+                cpui::t!("busy-preparing-prefix"),
             );
         }
     }
@@ -444,7 +469,7 @@ fn python(app: &mut GameManager, ui: &mut Ui<'_>) {
     let busy = app.busy.is_some();
     let mut install = false;
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
-        section_label(ui, "Runtime");
+        section_label(ui, cpui::t!("section-runtime"));
         ui.card().children(|ui| {
             ui.row()
                 .w_fill()
@@ -452,10 +477,11 @@ fn python(app: &mut GameManager, ui: &mut Ui<'_>) {
                 .gap(ROW_GAP)
                 .children(|ui| {
                     ui.column().gap(2).w_fill().children(|ui| {
-                        ui.text("Managed Python").font_semibold();
-                        ui.text(format!(
-                            "Python {} · uv {}",
-                            python.version, python.uv_version
+                        ui.text(cpui::t!("label-managed-python")).font_semibold();
+                        ui.text(cpui::t!(
+                            "python-version",
+                            version = python.version.as_str(),
+                            uv = python.uv_version.as_str()
                         ))
                         .text_sm()
                         .muted();
@@ -466,11 +492,11 @@ fn python(app: &mut GameManager, ui: &mut Ui<'_>) {
                             .truncate();
                     });
                     if python.ready {
-                        ui.badge("Ready").success();
+                        ui.badge(cpui::t!("badge-ready")).success();
                     } else {
-                        ui.badge("Not installed").warning();
+                        ui.badge(cpui::t!("badge-not-installed")).warning();
                         if ui
-                            .button("Install Python")
+                            .button(cpui::t!("action-install-python"))
                             .small()
                             .primary()
                             .disabled(busy)
@@ -486,7 +512,7 @@ fn python(app: &mut GameManager, ui: &mut Ui<'_>) {
         app.dispatch_message(
             Message::InstallPython,
             MessageJob::Python,
-            "Installing Python…",
+            cpui::t!("busy-installing-python"),
         );
     }
 }
@@ -500,7 +526,7 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
         app.dispatch_message(
             Message::ListProfiles,
             MessageJob::Profiles,
-            "Reading profiles…",
+            cpui::t!("busy-reading-profiles"),
         );
         app.profiles_loading = true;
     }
@@ -512,9 +538,9 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
 
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
         ui.row().w_fill().items_center().children(|ui| {
-            section_label(ui, "Stored profiles");
+            section_label(ui, cpui::t!("section-stored-profiles"));
             ui.spacer();
-            if compact_icon_button(ui, IconName::Refresh, "Reload profiles")
+            if compact_icon_button(ui, IconName::Refresh, cpui::t!("aria-reload-profiles"))
                 .ghost()
                 .disabled(busy)
                 .clicked()
@@ -527,13 +553,13 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
         }
         let Some(profiles) = profiles else {
             ui.card().children(|ui| {
-                ui.text("Reading profiles…").text_sm().muted();
+                ui.text(cpui::t!("busy-reading-profiles")).text_sm().muted();
             });
             return;
         };
         if profiles.is_empty() {
             ui.card().children(|ui| {
-                ui.text("No profiles yet.").text_sm().muted();
+                ui.text(cpui::t!("profiles-empty")).text_sm().muted();
             });
             return;
         }
@@ -553,7 +579,7 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
                     let title = profile
                         .game_title
                         .clone()
-                        .unwrap_or_else(|| "Unlinked profile".into());
+                        .unwrap_or_else(|| cpui::t!("profile-unlinked").to_string());
                     ui.row()
                         .w_fill()
                         .items_center()
@@ -569,24 +595,24 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
                                     .truncate();
                             });
                             if profile.game_title.is_some() {
-                                ui.badge("Linked");
+                                ui.badge(cpui::t!("badge-linked"));
                             } else {
-                                ui.badge("Unlinked");
+                                ui.badge(cpui::t!("badge-unlinked"));
                             }
                             if profile.exists {
                                 ui.text(format_size(profile.bytes)).text_sm().muted();
                             } else {
-                                ui.badge("Folder unavailable").danger();
+                                ui.badge(cpui::t!("badge-folder-unavailable")).danger();
                             }
                             if profile.game_title.is_none()
                                 && profile.exists
                                 && ui
-                                    .button("Delete")
-                                    .aria_label("Delete profile")
+                                    .button(cpui::t!("aria-delete-profile"))
+                                    .aria_label(cpui::t!("aria-delete-profile"))
                                     .icon(IconName::Trash)
                                     .ghost()
                                     .small()
-                                    .tooltip("Delete profile")
+                                    .tooltip(cpui::t!("aria-delete-profile"))
                                     .disabled(busy)
                                     .clicked()
                             {
@@ -604,7 +630,7 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
         app.dispatch_message(
             Message::ListProfiles,
             MessageJob::Profiles,
-            "Reading profiles…",
+            cpui::t!("busy-reading-profiles"),
         );
     }
     if let Some(id) = delete {
@@ -615,7 +641,7 @@ fn profiles(app: &mut GameManager, ui: &mut Ui<'_>) {
 
 fn format_size(bytes: Option<u64>) -> String {
     let Some(bytes) = bytes else {
-        return "Size unavailable".into();
+        return cpui::t!("size-unavailable").to_string();
     };
     const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
     let mut value = bytes as f64;
@@ -643,7 +669,7 @@ fn maintenance(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut clear_log = false;
 
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
-        section_label(ui, "Storage");
+        section_label(ui, cpui::t!("section-data-storage"));
         ui.card().children(|ui| {
             ui.row()
                 .w_fill()
@@ -651,23 +677,27 @@ fn maintenance(app: &mut GameManager, ui: &mut Ui<'_>) {
                 .gap(ROW_GAP)
                 .children(|ui| {
                     ui.column().gap(2).w_fill().children(|ui| {
-                        ui.text("Data directory").font_semibold();
+                        ui.text(cpui::t!("label-data-directory")).font_semibold();
                         ui.text(data_root.display())
                             .text_sm()
                             .mono()
                             .muted()
                             .truncate();
                     });
-                    if control_icon_button(ui, IconName::FolderOpen, "Open data folder")
-                        .outline()
-                        .clicked()
+                    if control_icon_button(
+                        ui,
+                        IconName::FolderOpen,
+                        cpui::t!("aria-open-data-folder"),
+                    )
+                    .outline()
+                    .clicked()
                     {
                         open_data = true;
                     }
                 });
         });
 
-        section_label(ui, "Diagnostics");
+        section_label(ui, cpui::t!("section-diagnostics"));
         ui.card().children(|ui| {
             ui.row()
                 .w_fill()
@@ -675,20 +705,25 @@ fn maintenance(app: &mut GameManager, ui: &mut Ui<'_>) {
                 .gap(ROW_GAP)
                 .children(|ui| {
                     ui.column().gap(2).w_fill().children(|ui| {
-                        ui.text("Diagnostic log").font_semibold();
+                        ui.text(cpui::t!("label-diagnostic-log")).font_semibold();
                         ui.text(log_path.display())
                             .text_sm()
                             .mono()
                             .muted()
                             .truncate();
                     });
-                    if control_icon_button(ui, IconName::FileText, "Open log")
+                    if control_icon_button(ui, IconName::FileText, cpui::t!("aria-open-log"))
                         .outline()
                         .clicked()
                     {
                         open_log = true;
                     }
-                    if ui.button("Clear log").outline().disabled(busy).clicked() {
+                    if ui
+                        .button(cpui::t!("action-clear-log"))
+                        .outline()
+                        .disabled(busy)
+                        .clicked()
+                    {
                         clear_log = true;
                     }
                 });
@@ -702,7 +737,11 @@ fn maintenance(app: &mut GameManager, ui: &mut Ui<'_>) {
         open_path(&log_path, app, ui);
     }
     if clear_log {
-        app.dispatch_message(Message::ClearLog, MessageJob::Cleared, "Clearing log…");
+        app.dispatch_message(
+            Message::ClearLog,
+            MessageJob::Cleared,
+            cpui::t!("busy-clearing-log"),
+        );
     }
 }
 
@@ -720,17 +759,38 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
     let mut changed = false;
 
     ui.column().w_fill().gap(SECTION_GAP).children(|ui| {
-        section_label(ui, "Launch");
+        section_label(ui, cpui::t!("section-interface"));
+        ui.card().children(|ui| {
+            setting_row(
+                ui,
+                cpui::t!("label-language"),
+                Some(cpui::t!("desc-language")),
+                |ui| {
+                    if ui
+                        .select(&mut next.language, &LANGUAGES)
+                        .aria_label(cpui::t!("label-language"))
+                        .w(160)
+                        .disabled(busy)
+                        .changed()
+                    {
+                        ui.set_language(locale::tag(next.language));
+                        changed = true;
+                    }
+                },
+            );
+        });
+
+        section_label(ui, cpui::t!("section-settings-launch"));
         ui.card().children(|ui| {
             ui.column().w_fill().children(|ui| {
                 setting_row(
                     ui,
-                    "Record launch output",
-                    Some("Save runner output and launch diagnostics in the game profile."),
+                    cpui::t!("label-record-launch-output"),
+                    Some(cpui::t!("desc-record-launch-output")),
                     |ui| {
                         if ui
                             .switch(&mut next.record_logs, "")
-                            .aria_label("Record launch output")
+                            .aria_label(cpui::t!("label-record-launch-output"))
                             .disabled(busy)
                             .changed()
                         {
@@ -741,12 +801,12 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
                 ui.separator();
                 setting_row(
                     ui,
-                    "Log level",
-                    Some("Verbosity of the diagnostic log."),
+                    cpui::t!("label-log-level"),
+                    Some(cpui::t!("desc-log-level")),
                     |ui| {
                         if ui
                             .select(&mut next.log_level, &LEVELS)
-                            .aria_label("Log level")
+                            .aria_label(cpui::t!("label-log-level"))
                             .w(160)
                             .disabled(busy)
                             .changed()
@@ -758,16 +818,16 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
             });
         });
 
-        section_label(ui, "Scanning");
+        section_label(ui, cpui::t!("section-scanning"));
         ui.card().children(|ui| {
             setting_row(
                 ui,
-                "Default depth",
-                Some("Starting depth for new scans; the scan dialog can override it."),
+                cpui::t!("label-default-depth"),
+                Some(cpui::t!("desc-default-depth")),
                 |ui| {
                     let value_width = ui.theme().control_height;
                     ui.row().items_center().gap(CONTROL_GAP).children(|ui| {
-                        if control_icon_button(ui, IconName::Minus, "Decrease default depth")
+                        if control_icon_button(ui, IconName::Minus, cpui::t!("aria-decrease-depth"))
                             .ghost()
                             .disabled(next.scan.depth == 0 || busy)
                             .clicked()
@@ -779,7 +839,7 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
                             .mono()
                             .w(value_width)
                             .text_align(cpui::Align::Center);
-                        if control_icon_button(ui, IconName::Plus, "Increase default depth")
+                        if control_icon_button(ui, IconName::Plus, cpui::t!("aria-increase-depth"))
                             .ghost()
                             .disabled(next.scan.depth >= MAX_DEPTH || busy)
                             .clicked()
@@ -792,26 +852,26 @@ fn settings(app: &mut GameManager, ui: &mut Ui<'_>) {
             );
         });
 
-        section_label(ui, "Window");
+        section_label(ui, cpui::t!("section-window"));
         ui.card().children(|ui| {
             let description = if next.custom_title_bar == effective_chrome {
-                "Drawn by the application."
+                cpui::t!("desc-title-bar-app")
             } else {
-                "Restart GameManager to apply the new title bar."
+                cpui::t!("desc-title-bar-restart")
             };
-            setting_row(ui, "Title bar", Some(description), |ui| {
+            setting_row(ui, cpui::t!("label-title-bar"), Some(description), |ui| {
                 if next.custom_title_bar != effective_chrome {
-                    ui.badge("Restart to apply").warning();
+                    ui.badge(cpui::t!("badge-restart-to-apply")).warning();
                 } else {
                     ui.badge(if effective_chrome {
-                        "App-drawn"
+                        cpui::t!("badge-app-drawn")
                     } else {
-                        "System"
+                        cpui::t!("badge-system")
                     });
                 }
                 if ui
                     .switch(&mut next.custom_title_bar, "")
-                    .aria_label("Draw the title bar")
+                    .aria_label(cpui::t!("aria-draw-title-bar"))
                     .disabled(busy)
                     .changed()
                 {
@@ -832,7 +892,7 @@ fn open_path(path: &Path, app: &mut GameManager, ui: &mut Ui<'_>) {
         .spawn()
         .is_err()
     {
-        app.status = format!("Could not open {}", path.display());
-        ui.toast("Could not open the folder").danger();
+        app.status = cpui::t!("status-open-failed", path = path.display().to_string()).to_string();
+        ui.toast(cpui::t!("toast-open-folder-failed")).danger();
     }
 }

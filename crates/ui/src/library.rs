@@ -6,6 +6,7 @@ use gamemanager_api::{GameSummary, LibrarySort, LibraryView};
 
 use crate::app::GameManager;
 use crate::design::{CONTROL_GAP, PAGE_PADDING, ROW_GAP, SECTION_GAP, compact_icon_button};
+use crate::locale;
 
 const GAP: f32 = SECTION_GAP;
 const CARD_WIDTH: f32 = 144.0;
@@ -57,9 +58,9 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
     let busy = app.busy.is_some();
     let Some(snapshot) = app.snapshot.as_ref() else {
         ui.column().w_fill().h_fill().p(16).children(|ui| {
-            ui.empty("Loading library…")
+            ui.empty(cpui::t!("library-loading"))
                 .icon(IconName::Refresh)
-                .description("Reading your games.");
+                .description(cpui::t!("library-loading-description"));
         });
         return;
     };
@@ -82,8 +83,15 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
         .children(|ui| {
             if let Some(error) = app.error.clone() {
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.alert(error).danger().title("Could not refresh library");
-                    if ui.button("Retry").outline().small().clicked() {
+                    ui.alert(error)
+                        .danger()
+                        .title(cpui::t!("library-refresh-failed"));
+                    if ui
+                        .button(cpui::t!("action-retry"))
+                        .outline()
+                        .small()
+                        .clicked()
+                    {
                         retry = true;
                     }
                 });
@@ -163,9 +171,7 @@ pub(crate) fn library(app: &mut GameManager, ui: &mut Ui<'_>) {
                     });
                 }
                 LibraryView::List if indices.is_empty() => {
-                    ui.text("No games found. Add a game or adjust your search.")
-                        .text_sm()
-                        .muted();
+                    ui.text(cpui::t!("library-empty")).text_sm().muted();
                 }
                 LibraryView::List => {
                     ui.key("library-list", |ui| {
@@ -260,25 +266,27 @@ fn game_row(
         ui.column().w_fill().gap(4).children(|ui| {
             ui.text(&game.title).font_semibold().truncate().w_fill();
             ui.row().items_center().gap(CONTROL_GAP).children(|ui| {
-                ui.badge(game.runner.label());
+                ui.badge(locale::runner(game.runner));
                 if game.needs_setup {
-                    ui.badge("Setup needed").warning().icon(IconName::Warning);
+                    ui.badge(cpui::t!("badge-setup-needed"))
+                        .warning()
+                        .icon(IconName::Warning);
                 }
             });
         });
 
         ui.row().items_center().gap(CONTROL_GAP).children(|ui| {
             let primary_name = if game.needs_setup {
-                format!("Set up {}", game.title)
+                cpui::t!("action-set-up-game", title = game.title.as_str())
             } else {
-                format!("Play {}", game.title)
+                cpui::t!("action-play-game", title = game.title.as_str())
             };
             let primary_icon = if game.needs_setup {
                 IconName::Gear
             } else {
                 IconName::Play
             };
-            if compact_icon_button(ui, primary_icon, &primary_name)
+            if compact_icon_button(ui, primary_icon, primary_name)
                 .primary()
                 .disabled(busy)
                 .clicked()
@@ -289,8 +297,8 @@ fn game_row(
                     Action::Play
                 });
             }
-            let edit_name = format!("Edit {}", game.title);
-            if compact_icon_button(ui, IconName::Edit, &edit_name)
+            let edit_name = cpui::t!("action-edit-game", title = game.title.as_str());
+            if compact_icon_button(ui, IconName::Edit, edit_name)
                 .ghost()
                 .disabled(busy)
                 .clicked()
@@ -357,7 +365,7 @@ fn card(
                 .justify_end()
                 .items_start()
                 .children(|ui| {
-                    ui.badge(game.runner.label());
+                    ui.badge(locale::runner(game.runner));
                 });
             if game.needs_setup {
                 ui.row()
@@ -366,7 +374,9 @@ fn card(
                     .justify_start()
                     .items_end()
                     .children(|ui| {
-                        ui.badge("Setup needed").warning().icon(IconName::Warning);
+                        ui.badge(cpui::t!("badge-setup-needed"))
+                            .warning()
+                            .icon(IconName::Warning);
                     });
             }
             if hovered {
@@ -382,8 +392,8 @@ fn card(
                 .children(|ui| {
                     ui.row().gap(CONTROL_GAP).children(|ui| {
                         if game.needs_setup {
-                            let name = format!("Set up {}", game.title);
-                            if compact_icon_button(ui, IconName::Gear, &name)
+                            let name = cpui::t!("action-set-up-game", title = game.title.as_str());
+                            if compact_icon_button(ui, IconName::Gear, name)
                                 .primary()
                                 .disabled(busy)
                                 .clicked()
@@ -391,8 +401,8 @@ fn card(
                                 on(Action::Setup);
                             }
                         } else {
-                            let name = format!("Play {}", game.title);
-                            if compact_icon_button(ui, IconName::Play, &name)
+                            let name = cpui::t!("action-play-game", title = game.title.as_str());
+                            if compact_icon_button(ui, IconName::Play, name)
                                 .primary()
                                 .disabled(busy)
                                 .clicked()
@@ -400,8 +410,8 @@ fn card(
                                 on(Action::Play);
                             }
                         }
-                        let name = format!("Edit {}", game.title);
-                        if compact_icon_button(ui, IconName::Edit, &name)
+                        let name = cpui::t!("action-edit-game", title = game.title.as_str());
+                        if compact_icon_button(ui, IconName::Edit, name)
                             .outline()
                             .disabled(busy)
                             .clicked()
@@ -451,7 +461,7 @@ fn visible_indices(
         LibrarySort::Added => indices.sort_by(|left, right| right.cmp(left)),
         LibrarySort::Runner => indices.sort_by_key(|index| {
             (
-                snapshot.games[*index].runner.label().to_owned(),
+                locale::runner(snapshot.games[*index].runner).to_string(),
                 snapshot.games[*index].title.clone(),
             )
         }),

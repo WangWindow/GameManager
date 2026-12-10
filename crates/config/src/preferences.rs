@@ -26,6 +26,19 @@ pub enum LibraryView {
     List,
 }
 
+/// Interface language chosen by the user.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    /// Follow the desktop's preferred languages.
+    #[default]
+    System,
+    /// English.
+    English,
+    /// Simplified Chinese.
+    Chinese,
+}
+
 /// Durable application settings, including defaults for new scans.
 ///
 /// Older preference files from the previous UI toolkit still contain `theme`,
@@ -42,6 +55,8 @@ pub struct Preferences {
     pub sort: LibrarySort,
     /// Library presentation: artwork cards or compact rows.
     pub library_view: LibraryView,
+    /// Interface language; `System` follows the desktop's preference.
+    pub language: Language,
     /// Diagnostic log verbosity.
     pub log_level: Level,
     /// Draw the window title bar and controls in the application.
@@ -55,6 +70,7 @@ impl Default for Preferences {
             scan: ScanOptions::default(),
             sort: LibrarySort::Title,
             library_view: LibraryView::Cards,
+            language: Language::System,
             log_level: Level::Info,
             custom_title_bar: true,
         }
@@ -74,6 +90,7 @@ mod tests {
         assert!(!preferences.scan.exclude.is_empty());
         assert_eq!(preferences.log_level, Level::Info);
         assert_eq!(preferences.library_view, LibraryView::Cards);
+        assert_eq!(preferences.language, Language::System);
         assert!(preferences.custom_title_bar);
     }
 
@@ -83,6 +100,7 @@ mod tests {
         assert_eq!(preferences.scan.depth, 4);
         assert_eq!(preferences.log_level, Level::Info);
         assert_eq!(preferences.library_view, LibraryView::Cards);
+        assert_eq!(preferences.language, Language::System);
         assert!(preferences.custom_title_bar);
     }
 
@@ -103,6 +121,16 @@ mod tests {
         let list: Preferences = toml::from_str("library_view = 'list'\n").unwrap();
         assert_eq!(list.library_view, LibraryView::List);
     }
+
+    #[test]
+    fn language_keys_decode_from_snake_case() {
+        let system: Preferences = toml::from_str("language = 'system'\n").unwrap();
+        assert_eq!(system.language, Language::System);
+        let english: Preferences = toml::from_str("language = 'english'\n").unwrap();
+        assert_eq!(english.language, Language::English);
+        let chinese: Preferences = toml::from_str("language = 'chinese'\n").unwrap();
+        assert_eq!(chinese.language, Language::Chinese);
+    }
 }
 
 #[cfg(test)]
@@ -120,6 +148,7 @@ mod serialization_tests {
             },
             sort: LibrarySort::Added,
             library_view: LibraryView::List,
+            language: Language::Chinese,
             log_level: Level::Trace,
             custom_title_bar: false,
         };
@@ -142,6 +171,10 @@ mod serialization_tests {
         assert_eq!(
             table.get("library_view").and_then(toml::Value::as_str),
             Some("cards")
+        );
+        assert_eq!(
+            table.get("language").and_then(toml::Value::as_str),
+            Some("system")
         );
     }
 }

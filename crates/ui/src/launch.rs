@@ -31,26 +31,30 @@ pub(crate) struct LaunchFeedback {
 pub(crate) fn launch_status(report: &LaunchReport, runner: RunnerKind) -> String {
     match &report.outcome {
         LaunchOutcome::Started => {
-            format!("Process started for {}; window not confirmed", report.title)
+            cpui::t!("launch-process-started", title = report.title.as_str()).to_string()
         }
         LaunchOutcome::HandedOff => {
             let launcher = if runner == RunnerKind::Umu {
-                "UMU"
+                cpui::t!("launcher-umu")
             } else {
-                "Launcher"
+                cpui::t!("launcher-generic")
             };
-            format!(
-                "{launcher} started for {}; game startup not confirmed",
-                report.title
+            cpui::t!(
+                "launch-handed-off",
+                launcher = launcher.to_string(),
+                title = report.title.as_str()
             )
+            .to_string()
         }
-        LaunchOutcome::Exited { status } => {
-            format!("{} exited during startup ({status})", report.title)
+        LaunchOutcome::Exited { status } => cpui::t!(
+            "launch-exited-startup",
+            title = report.title.as_str(),
+            status = status.as_str()
+        )
+        .to_string(),
+        LaunchOutcome::Unconfirmed => {
+            cpui::t!("launch-unconfirmed", title = report.title.as_str()).to_string()
         }
-        LaunchOutcome::Unconfirmed => format!(
-            "Process started for {}; startup could not be confirmed",
-            report.title
-        ),
     }
 }
 
@@ -61,10 +65,10 @@ pub(crate) fn waits_for_exit(outcome: &LaunchOutcome) -> bool {
 
 pub(crate) fn runner_actor(runner: RunnerKind) -> &'static str {
     match runner {
-        RunnerKind::Native => "The game",
-        RunnerKind::Nwjs => "NW.js",
-        RunnerKind::Umu => "UMU",
-        RunnerKind::External => "The custom command",
+        RunnerKind::Native => "actor-native",
+        RunnerKind::Nwjs => "actor-nwjs",
+        RunnerKind::Umu => "actor-umu",
+        RunnerKind::External => "actor-external",
     }
 }
 
@@ -74,12 +78,17 @@ pub(crate) fn progress_text(progress: OperationProgress) -> String {
             artifact,
             downloaded,
             total: Some(total),
-        } if total > 0 => format!(
-            "Downloading {artifact}: {:.0}%",
-            downloaded as f32 / total as f32 * 100.0
-        ),
+        } if total > 0 => {
+            let percent = (downloaded as f64 * 100.0 / total as f64).round() as u64;
+            cpui::t!(
+                "progress-downloading-percent",
+                artifact = artifact,
+                percent = percent
+            )
+            .to_string()
+        }
         OperationProgress::Downloading { artifact, .. } => {
-            format!("Downloading {artifact}")
+            cpui::t!("progress-downloading", artifact = artifact).to_string()
         }
         OperationProgress::Working { label } => label.to_owned(),
     }
@@ -97,13 +106,14 @@ pub(crate) fn exit_feedback(
         Ok(exit) if !exit.success => Some((
             Some(LaunchFeedback {
                 game_id: id,
-                heading: "Launch process failed".into(),
-                message: format!(
-                    "{}: {} exited with {}.",
-                    title,
-                    runner_actor(runner),
-                    exit.status
-                ),
+                heading: cpui::t!("feedback-launch-failed").to_string(),
+                message: cpui::t!(
+                    "feedback-launch-failed-message",
+                    title = title,
+                    actor = cpui::t!(runner_actor(runner)).to_string(),
+                    status = exit.status.as_str()
+                )
+                .to_string(),
                 tone: Tone::Danger,
                 log,
                 missing_entry: None,
@@ -112,7 +122,10 @@ pub(crate) fn exit_feedback(
         )),
         Ok(_) => {
             if runner == RunnerKind::Umu {
-                Some((None, Some(format!("UMU session ended for {title}"))))
+                Some((
+                    None,
+                    Some(cpui::t!("status-umu-session-ended", title = title).to_string()),
+                ))
             } else {
                 None
             }
@@ -120,11 +133,13 @@ pub(crate) fn exit_feedback(
         Err(error) => Some((
             Some(LaunchFeedback {
                 game_id: id,
-                heading: "Launch status unclear".into(),
-                message: format!(
-                    "Could not determine the launch exit status for {title}: {}",
-                    error.message
-                ),
+                heading: cpui::t!("feedback-launch-unclear").to_string(),
+                message: cpui::t!(
+                    "feedback-launch-unclear-message",
+                    title = title,
+                    error = error.message.as_str()
+                )
+                .to_string(),
                 tone: Tone::Warning,
                 log,
                 missing_entry: None,
@@ -148,6 +163,7 @@ mod tests {
 
     #[test]
     fn started_describes_a_process_not_a_window() {
+        crate::locale::use_english();
         let status = launch_status(&report(LaunchOutcome::Started), RunnerKind::Native);
         assert!(status.contains("window not confirmed"));
         assert!(!status.to_lowercase().contains("window opened"));
@@ -155,6 +171,7 @@ mod tests {
 
     #[test]
     fn handed_off_does_not_claim_the_game_started() {
+        crate::locale::use_english();
         let status = launch_status(&report(LaunchOutcome::HandedOff), RunnerKind::Umu);
         assert!(status.contains("UMU started"));
         assert!(status.contains("game startup not confirmed"));

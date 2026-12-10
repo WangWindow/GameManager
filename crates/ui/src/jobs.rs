@@ -56,7 +56,9 @@ pub(crate) fn load_snapshot(context: Arc<dyn Context>, tx: Sender<Job>, waker: W
             .dispatch(Message::Snapshot)
             .and_then(|event| match event {
                 Event::Snapshot(snapshot) => Ok(*snapshot),
-                _ => Err(ApiError::new("Unexpected snapshot response")),
+                _ => Err(ApiError::new(
+                    cpui::t!("jobs-unexpected-snapshot").to_string(),
+                )),
             });
         let _ = tx.send(Job::Snapshot(result));
         waker.wake();
