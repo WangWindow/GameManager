@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.2] - 2026-12-10
+
+- chore(release): prepare 0.12.2 (3d78ef5)
+- feat(ui): add CPUI i18n with English and Chinese (c2f8daf)
+- chore(deps): update cpui to 0.2.0 (05df2ef)
+
+
 ## [0.12.1] - 2026-12-07
 
 - chore(release): prepare 0.12.1 (382c0b3)
